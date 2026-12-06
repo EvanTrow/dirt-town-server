@@ -60,7 +60,25 @@ The shim's server-side `ConnectP2P` returns a fake handle, then reports `Problem
 
 Leads: `--load-save` and `restart: relaunching %s` in `main` (`0x141ad3c26`, `0x141ad3a55`), and the per-account data home `<APPDATA>\Dirt Town\<account id>`.
 
-## Q6 Local player 0: open
+## Q6 Local player 0: answered
+
+- **Figures are walker machines.** Site load (`0x140ecc660`) creates 8 machines named `walker` (slot 0, the host) and `walker_1`..`walker_7`. They sit in the machines vector at `game+0x14c60`; `game+0x14b90` holds the first walker's index and `game+0x15134` the local player's slot.
+- **Stowed or shown** is decided every tick in `0x140c8ddb0`, which logs `%s %s at tick %d, %d player(s)` on a change. Machine byte `+0xa1` is the stowed flag, and the collision shapes follow it (`0x1402e2a20(game+0x4890, shape, !stowed)`).
+  - **Own walker:** stowed unless the control mode `game+0x15070` is 2 (on foot) and the controlled machine `game+0x1506c` is that walker.
+  - **Other players' walkers:** stowed when the float at `+0xa8` of their state record (`game+0x15150`, 400 bytes each) is above 0.5. The owner's `state` frames carry it, so each player decides its own figure's visibility for everyone.
+- **Site:** `0x140c8e460`:
+
+  ```
+  41 BE 01 00 00 00        mov r14d, 1                  ; stowed
+  83 BF 70 50 01 00 02     cmp dword [rdi+0x15070], 2   ; on foot?
+  0F 85 xx xx xx xx        jne <apply>                  ; no: stays stowed
+  39 B7 6C 50 01 00        cmp [rdi+0x1506c], esi       ; driving this walker?
+  41 0F 95 C6              setne r14b
+  ```
+
+- **Patch:** at signature + 13, write `90 E9` in place of `0F 85`, which turns the `jne` into a `jmp` to the same target. The signature is `41 BE 01 00 00 00 83 BF ?? ?? ?? ?? 02 0F 85 ?? ?? ?? ?? 39 B7 ?? ?? ?? ?? 41 0F 95 C6` (1 match). It is the `hide_server` patch, on by default and switched by the console's `hide on|off`.
+- **Effect seen on the server:** before the patch the run logged `walker shown at tick 5820, 1 player(s)` once the host took control. With it, the walker never leaves the stowed state it loads in, and that line does not appear.
+- **Confirmed from a joining player:** the figure and its name tag are both gone. The tag follows the stowed state, as it does for a player sitting in a machine.
 
 ## Q7 Player cap: answered
 

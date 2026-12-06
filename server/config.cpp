@@ -67,6 +67,7 @@ bool LoadConfig(std::string* error) {
     c.controlPassword = s.GetString("control_password", c.controlPassword);
     c.motd = s.GetString("motd", c.motd);
     c.playerCap = int(s.GetInt("player_cap", c.playerCap));
+    c.hideServer = s.GetBool("hide_server", c.hideServer);
     c.banFile = s.GetString("ban_file", c.banFile);
     c.logFile = s.GetString("log_file", c.logFile);
     c.logMaxMb = int(s.GetInt("log_max_mb", c.logMaxMb));

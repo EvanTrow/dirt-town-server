@@ -22,9 +22,28 @@ constexpr int kCapImmOffset = 16;
 constexpr int kGameCap = 4;
 constexpr int kMaxCap = 8;  // the link mask is 8 bits ("linked 0x%02x"); arrays past 8 are unproven
 
+// RE ledger Q6, build 27140130 at 0x140c8e460, inside the per-tick walker visibility pass
+// (0x140c8ddb0, which logs "%s %s at tick %d" with "stowed" or "shown"). Every player slot has a
+// walker machine, the figure. For the local player's own walker:
+//   mov r14d,1                      ; stowed
+//   cmp dword [rdi+0x15070],2       ; on foot (control mode 2)?
+//   jne <apply>                     ; no: stays stowed
+//   cmp [rdi+0x1506c],esi           ; controlling this walker?
+//   setne r14b                      ; shown only then
+// Turning the jne into a jmp keeps the server's figure stowed: its collision shapes go off, and
+// its state frames tell every player it is stowed, so they hide it as they hide a figure that
+// sits in a machine. Remote players' walkers take the other branch and are untouched.
+constexpr const char* kHideSig =
+    "41 BE 01 00 00 00 83 BF ?? ?? ?? ?? 02 0F 85 ?? ?? ?? ?? 39 B7 ?? ?? ?? ?? 41 0F 95 C6";
+constexpr int kHideJccOffset = 13;
+constexpr std::uint8_t kHideOn[2] = {0x90, 0xE9};   // nop; jmp rel32 (same target, same next ip)
+constexpr std::uint8_t kHideOff[2] = {0x0F, 0x85};  // jne rel32
+
 std::mutex g_mu;
 std::uint8_t* g_capSite = nullptr;
 int g_cap = kGameCap;
+std::uint8_t* g_hideSite = nullptr;
+bool g_hide = false;
 std::vector<PatchStatus> g_status;
 
 void SetStatus(const std::string& name, bool applied, const std::string& detail) {
@@ -79,6 +98,40 @@ int CurrentCap() {
     return g_cap;
 }
 
+bool PatchSetHide(bool on, std::string* detail) {
+    std::lock_guard lk(g_mu);
+    if (!g_hideSite) {
+        auto pat = aob::ParsePattern(kHideSig);
+        auto hits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *pat, 4);
+        if (hits.size() != 1) {
+            *detail = "signature matched " + std::to_string(hits.size()) + " time(s) in game build " +
+                      std::to_string(Cfg().buildId) + "; refresh it (docs/runbook.md)";
+            SetStatus("hide_server", false, *detail);
+            return false;
+        }
+        if (hits[0][kHideJccOffset] != kHideOff[0] || hits[0][kHideJccOffset + 1] != kHideOff[1]) {
+            *detail = "the branch at the signature is not a jne";
+            SetStatus("hide_server", false, *detail);
+            return false;
+        }
+        g_hideSite = hits[0] + kHideJccOffset;
+    }
+    if (!aob::WriteCode(g_hideSite, on ? kHideOn : kHideOff, 2)) {
+        *detail = "VirtualProtect failed";
+        return false;
+    }
+    g_hide = on;
+    *detail = on ? "the server's figure stays stowed; players do not see it" : "the server's figure is shown";
+    SetStatus("hide_server", on, *detail);
+    DT_INFO("patch: hide_server %s", on ? "on" : "off");
+    return true;
+}
+
+bool HideApplied() {
+    std::lock_guard lk(g_mu);
+    return g_hide;
+}
+
 void PatchesApply() {
     std::string detail;
     int want = Cfg().playerCap;
@@ -88,8 +141,13 @@ void PatchesApply() {
         std::lock_guard lk(g_mu);
         SetStatus("player_cap", false, "game default 4; the hidden server takes one seat");
     }
+    if (Cfg().hideServer) {
+        if (!PatchSetHide(true, &detail)) DT_ERROR("patch hide_server off: %s", detail.c_str());
+    } else {
+        std::lock_guard lk(g_mu);
+        SetStatus("hide_server", false, "off in dtserver.toml (hide_server = false)");
+    }
     std::lock_guard lk(g_mu);
-    SetStatus("hide_server", false, "waits on RE ledger Q6 (how player 0's figure spawns)");
     SetStatus("autosave", false, "waits on RE ledger Q5 (the save routine)");
     SetStatus("auto_host_call", false, "waits on RE ledger Q4; [autohost] input script used instead");
 }

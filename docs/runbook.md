@@ -93,6 +93,7 @@ The release build can't be told to host from the command line (ledger Q4), so th
 
 Notes:
 
+- **The menu changes once a site has a save.** The job ticket then shows CONTINUE, NEW, LOAD and HOST, so buttons move. A script recorded before the first save can click NEW the next time and start a solo game; this happened on the Unraid server. Re-record after the first session, or click the site's row and then HOST, which resumes the latest save. On build 27140130 at 1920x1080 that is `"click:0.760,0.176"` (the first site), then `"click:0.731,0.885"` (HOST).
 - **Waits:** recorded waits are your own pauses, rounded up to 250 ms. A wait for a world to generate may need more time on a slower start; add some margin there.
 - **Raw input:** if the log warns that the game reads raw input (`WM_INPUT`) and the replay doesn't click anything, the menus don't react to posted clicks.
 - **Viewer security:** VNC's password check is weak (8 characters, no encryption). Publish 5900/6080 on the LAN address only, never forward them on the router, and remove them once the steps work.

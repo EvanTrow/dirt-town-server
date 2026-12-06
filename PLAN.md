@@ -71,7 +71,7 @@ Each question lists what its answer unblocks.
 3. **SteamID checks** in the `+connect` and paste-box parsers (`that is not a join link or a Steam id`). _Decides whether the ID encoding can be used._
 4. **CLI release gate** and what `--host`, `--offscreen` and `--load-save` do. Does the host path need a lobby callback before it listens? _Decides the server launch line and the gate patch._
 5. **Save routine:** when the host saves, where saves live (under Wine they map into the prefix), and how to call a save from the tick. _Needed for autosave and a clean stop._
-6. **Local player 0:** how its figure spawns, and how its `state` and `ghosts` are sent. _Needed to hide the server player._
+6. **Local player 0:** how its figure spawns, and how its `state` and `ghosts` are sent. _Needed to hide the server player._ Answered: `docs/re-ledger.md` Q6.
 7. **Player cap:** the constant behind `the game is full` and the sizes of the roster and link mask. _Gives the safe ceiling for the cap patch, probably ≤ 8._
 8. **Client UI:** where the statically linked ImGui 1.92.9 functions are (`Begin`, `End`, `Text`, `Button`, `Render`), found with REA `match_native_functions` against an ImGui build from the same compiler. Also the function that `+connect` and "Join" call. _Needed for the in-game browser._
 9. **Steam calls on the host path:** every Steam call and callback on host startup and play. _Defines how complete the fake-Steam layer must be._

@@ -99,7 +99,7 @@ With the patched DLL, everything worked over loopback:
 
 - **Q2** Does the host ever dial a joiner? The shim fails such a dial asynchronously, the way an unreachable peer would. Watch the log for `the game dialed`.
 - **Q5** The save routine, needed for autosave, a clean stop and resuming after a restart.
-- **Q6** Hiding the server's own figure.
+- **Q6** Hiding the server's own figure. Answered and patched (`hide_server`). A joining player confirmed that the figure and name tag are gone.
 - **Q8** The ImGui functions and the join call, needed for the in-game browser.
 - **In-game join.** The transport works (finding 6). Next is the real game, with the mod, joining the real server (runbook step 1).
 - **GPU in Docker.** `deploy/docker` runs the game to its main menu on an Intel Arc A770 under Unraid. That needed two Mesa settings for presenting on Xvfb (README, "Docker").

@@ -15,6 +15,9 @@ motd = "Welcome! Be nice to the dirt."
 # Seats including the server's own hidden one. The game allows 4; 5 keeps 4 players.
 # Above 4 is experimental (docs/re-ledger.md Q7). Range 2..8.
 player_cap = 5
+# Keep the server's own figure stowed, so players never see it or its name tag
+# (docs/re-ledger.md Q6). The console's 'hide on|off' switches it while running.
+hide_server = true
 ban_file = "bans.txt"
 log_file = "dtserver.log"
 log_max_mb = 20

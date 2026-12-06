@@ -111,7 +111,7 @@ std::string Execute(const std::string& line) {
     std::ostringstream o;
     if (c == "help") {
         o << "status | players | kick <player> [reason] | ban <player|steamid|ip> [reason] | unban <steamid|ip>\n"
-             "bans | say <text> | motd [text] | cap [n] | patches | save | stop [seconds] [reason]\n"
+             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | save | stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
     } else if (c == "status") {
         const auto& cfg = Cfg();
@@ -176,6 +176,13 @@ std::string Execute(const std::string& line) {
         std::string detail;
         bool ok = PatchSetCap(std::atoi(w[1].c_str()), &detail);
         return (ok ? "" : "cap unchanged: ") + detail;
+    } else if (c == "hide") {
+        if (w.size() < 2) return Fmt("hide %s", HideApplied() ? "on" : "off");
+        bool on = w[1] == "on" || w[1] == "1" || w[1] == "true";
+        if (!on && w[1] != "off" && w[1] != "0" && w[1] != "false") return "usage: hide [on|off]";
+        std::string detail;
+        bool ok = PatchSetHide(on, &detail);
+        return (ok ? "" : "hide unchanged: ") + detail;
     } else if (c == "patches") {
         auto st = PatchesStatus();
         for (std::size_t i = 0; i < st.size(); ++i)

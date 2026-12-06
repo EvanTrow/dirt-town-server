@@ -16,14 +16,15 @@ The server is the real game, running as host with a replacement `steam_api64.dll
 | Fake Steam layer: all 72 imports, user, lobby, stats, UGC, manual dispatch | Done. The game starts on it, reaches the main menu and exits cleanly. |
 | Data folder redirect (`serverdata\`) | Done and tested. |
 | Player cap patch (default 5 seats = 4 players + the server) | Done. The signature matched and the patch applied in build 27140130. Caps above 4 are experimental. |
-| Admin console (stdin + loopback TCP): status, players, kick, ban, unban, say, motd, cap, patches, stop, kill | Done. Tested without players. |
+| Admin console (stdin + loopback TCP): status, players, kick, ban, unban, say, motd, cap, hide, patches, stop, kill | Done. Tested without players. |
 | Info responder (UDP, padded queries, rate-limited) | Done and tested. |
 | GNS networking: listen by IP, ban filter, identity mapping, kicks, side channel | Tested with `dt_spike`: real Steam's `ConnectByIPAddress` → the shim on GNS 1.6.1. It connected, used three lanes, echoed a 60 KB message, sent the Welcome, and saw the player's SteamID. Needs the GNS patch in `deploy/vcpkg/ports`. SteamID bans can be spoofed (plan review, finding 6). |
-| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Written. It loads and stays off in a server install. **Not yet run in the game against a live server.** |
-| Docker image (Wine 11 + vkd3d-proton + DXVK dxgi + Xvfb, NVIDIA or AMD/Intel GPU) | Runs on an Intel Arc A770 (Unraid 7.3, Mesa 25). The game reaches the main menu and its GPU ground probes match the CPU. The console, the LAN browser query and `docker stop` (12 s, exit 0) work. NVIDIA is untested. No player has joined yet: the server can't host until the autohost steps are recorded. |
+| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Done. A player joined the Docker server over the LAN from the browser's **Join**. It loads and stays off in a server install. |
+| Docker image (Wine 11 + vkd3d-proton + DXVK dxgi + Xvfb, NVIDIA or AMD/Intel GPU) | Runs on an Intel Arc A770 (Unraid 7.3, Mesa 25). The game reaches the main menu and its GPU ground probes match the CPU. The console, the LAN browser query and `docker stop` (12 s, exit 0) work. NVIDIA is untested. It hosts on its own after a restart, and a LAN player has joined. |
 | Server browser: list, query, Join (`steam://run … +connect`), Copy ID for the Join box | Done. `--id` tested. |
-| Auto-host on start | An input script (`[autohost]`), because the release build has no `--host` flag. The steps have to be recorded once: `record = true` logs them while you host by hand (in Docker, over VNC). |
-| Hide the server's player, autosave, resume from a save, in-game ImGui browser | Waiting on RE (ledger Q5, Q6, Q8). |
+| Auto-host on start | An input script (`[autohost]`), because the release build has no `--host` flag. The steps are recorded once: `record = true` logs them while you host by hand (in Docker, over VNC). Two clicks (the site row, then **HOST**) replay after a restart. |
+| Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
+| Autosave, resume from a save, in-game ImGui browser | Waiting on RE (ledger Q5, Q8). |
 
 ## Build
 

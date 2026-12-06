@@ -23,6 +23,7 @@ struct Config {
     std::string controlPassword;
     std::string motd;
     int playerCap = 5;  // total seats including the hidden server player
+    bool hideServer = true;  // keep the server's own figure stowed, so players never see it
     std::string banFile = "bans.txt";
     std::string logFile = "dtserver.log";
     int logMaxMb = 20;
@@ -120,6 +121,8 @@ struct PatchStatus {
 void PatchesApply();
 std::vector<PatchStatus> PatchesStatus();
 bool PatchSetCap(int cap, std::string* detail);
+bool PatchSetHide(bool on, std::string* detail);
+bool HideApplied();
 int CurrentCap();
 
 void AutohostTick();
