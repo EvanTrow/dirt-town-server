@@ -1,0 +1,7 @@
+# The in-game server browser's list (dtclient, F7). The browser keeps it in
+# %APPDATA%\Dirt Town\dtservers.toml and writes it as you add and remove servers.
+# address is host:port of the game port; info_port defaults to port + 1.
+
+[[server]]
+name = "Example server"
+address = "203.0.113.10:27015"

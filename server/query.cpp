@@ -9,6 +9,7 @@
 #include <mutex>
 #include <thread>
 
+#include "../common/filehash.h"
 #include "../common/info_proto.h"
 #include "../common/log.h"
 #include "server.h"
@@ -21,38 +22,39 @@ SOCKET g_sock = INVALID_SOCKET;
 std::thread g_thread;
 std::mutex g_mu;
 std::string g_site = "(not hosting yet)";
+std::string g_dataHash;  // fingerprint of data.pack, empty until hashed
+std::thread g_hashThread;
 
-std::string JsonEscape(const std::string& s) {
-    std::string o;
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"': o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\r': o += "\\r"; break;
-            case '\t': o += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    char b[8];
-                    std::snprintf(b, sizeof b, "\\u%04x", c);
-                    o += b;
-                } else {
-                    o += char(c);
-                }
-        }
+// Hashes data.pack once, off the game's start-up path. Players' client mods compare it with
+// their own data.pack to tell them whether their mods match this server's.
+void HashData() {
+    std::string path = Cfg().baseDir + "data.pack";
+    double t0 = NowS();
+    auto h = HashFile(path);
+    if (!h) {
+        DT_WARN("info: cannot read %s to fingerprint it; the browser will not compare mods", path.c_str());
+        return;
     }
-    return o;
+    std::lock_guard lk(g_mu);
+    g_dataHash = HashHex(*h);
+    DT_INFO("info: data.pack fingerprint %s (%.1f s)", g_dataHash.c_str(), NowS() - t0);
 }
+
 
 std::string BuildJson() {
     const auto& c = Cfg();
+    std::string data;
+    {
+        std::lock_guard lk(g_mu);
+        data = g_dataHash;
+    }
     char buf[900];
     std::snprintf(buf, sizeof buf,
                   "{\"name\":\"%s\",\"site\":\"%s\",\"players\":%d,\"cap\":%d,\"hosting\":%s,\"id\":\"%llu\","
-                  "\"build\":%d,\"beta\":\"%s\",\"shim\":\"%s\"}",
+                  "\"build\":%d,\"beta\":\"%s\",\"shim\":\"%s\",\"data\":\"%s\"}",
                   JsonEscape(c.name.substr(0, 64)).c_str(), JsonEscape(QuerySite().substr(0, 64)).c_str(),
                   NetPlayerCount(), CurrentCap() - 1, NetIsHosting() ? "true" : "false", ServerSteamId(), c.buildId,
-                  JsonEscape(c.betaName.substr(0, 32)).c_str(), kShimVersion);
+                  JsonEscape(c.betaName.substr(0, 32)).c_str(), kShimVersion, data.c_str());
     return buf;
 }
 
@@ -88,6 +90,28 @@ void Loop() {
 }
 }  // namespace
 
+std::string JsonEscape(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char b[8];
+                    std::snprintf(b, sizeof b, "\\u%04x", c);
+                    o += b;
+                } else {
+                    o += char(c);
+                }
+        }
+    }
+    return o;
+}
+
 void QuerySetSite(const std::string& site) {
     std::lock_guard lk(g_mu);
     g_site = site;
@@ -117,6 +141,7 @@ void QueryStart() {
     }
     g_running = true;
     g_thread = std::thread(Loop);
+    g_hashThread = std::thread(HashData);
     DT_INFO("info: answering server-browser queries on UDP %d", c.infoPort);
 }
 
@@ -126,6 +151,7 @@ void QueryStop() {
     closesocket(g_sock);
     g_sock = INVALID_SOCKET;
     if (g_thread.joinable()) g_thread.join();
+    if (g_hashThread.joinable()) g_hashThread.join();
 }
 
 }  // namespace dt::srv

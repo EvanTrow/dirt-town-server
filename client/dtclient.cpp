@@ -10,9 +10,14 @@
 //   report the server's SteamID instead of a bare address, so the game sees the host it dialed.
 // - ReceiveMessagesOnConnection strips the server's side-channel frames (MOTD, say, kick
 //   reasons) and shows them as toasts.
+// - SteamAPI_ManualDispatch_GetNextCallback hands the game a Steam "join game" request
+//   (GameRichPresenceJoinRequested_t, "+connect <server id>") when the player picks JOIN in the
+//   in-game server browser (browser.cpp). The main menu takes it as it takes a friend's invite.
 #include <windows.h>
 
 #include <atomic>
+#include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -24,13 +29,14 @@
 #include "../common/steam_types.h"
 #include "../common/steamid_codec.h"
 #include "../common/toml_lite.h"
+#include "browser.h"
 #include "toast.h"
 
 using namespace dt::steam;
 
 namespace {
 
-constexpr const char* kModVersion = "0.1.0";
+constexpr const char* kModVersion = "0.2.0";
 
 // ---- originals, taken from the import table ----
 using ConnectP2P_t = HSteamNetConnection (*)(void*, const SteamNetworkingIdentity*, int, int,
@@ -44,6 +50,8 @@ using SetGlobalCb_t = bool (*)(void*, FnSteamNetConnectionStatusChanged);
 using SendToConn_t = EResult (*)(void*, HSteamNetConnection, const void*, uint32, int, int64*);
 using PersonaName_t = const char* (*)(void*);
 using Friends_t = void* (*)();
+using GetNextCallback_t = bool (*)(HSteamPipe, CallbackMsg_t*);
+using FreeLastCallback_t = void (*)(HSteamPipe);
 
 ConnectP2P_t o_ConnectP2P;
 ConnectByIP_t o_ConnectByIP;
@@ -54,6 +62,21 @@ SetGlobalCb_t o_SetGlobalCb;
 SendToConn_t o_SendToConn;
 PersonaName_t o_PersonaName;
 Friends_t o_Friends;
+GetNextCallback_t o_GetNextCallback;
+FreeLastCallback_t o_FreeLastCallback;
+
+// GameRichPresenceJoinRequested_t: what Steam sends when the player accepts a friend's invite.
+// The game reads m_rgchConnect and strips a leading "+connect " (RE ledger Q8).
+constexpr int kJoinRequestedCallback = 337;
+#pragma pack(push, 8)
+struct JoinRequested {
+    uint64 m_steamIDFriend;
+    char m_rgchConnect[256];
+};
+#pragma pack(pop)
+static_assert(sizeof(JoinRequested) == 264);
+JoinRequested g_joinMsg;
+bool g_joinOutstanding = false;  // the game holds our callback and has not freed it yet
 
 struct ServerConn {
     uint64 serverId = 0;
@@ -188,7 +211,9 @@ HSteamNetConnection H_ConnectP2P(void* self, const SteamNetworkingIdentity* who,
         s.sockets = self;
         g_servers[h] = s;
         EnsureToasts();
+        dt::client::BrowserSetConnectedCount(int(g_servers.size()));
     }
+    dt::client::BrowserNoteDial(id);
     return h;
 }
 
@@ -226,6 +251,7 @@ bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, b
     {
         std::lock_guard lk(g_mu);
         g_servers.erase(h);
+        dt::client::BrowserSetConnectedCount(int(g_servers.size()));
     }
     return o_Close(self, h, reason, debug, linger);
 }
@@ -233,6 +259,31 @@ bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, b
 bool H_SetGlobalCb(void* self, FnSteamNetConnectionStatusChanged fn) {
     g_gameGlobalCb = fn;
     return o_SetGlobalCb(self, fn ? &OnStatus : nullptr);
+}
+
+bool H_GetNextCallback(HSteamPipe pipe, CallbackMsg_t* msg) {
+    if (!g_joinOutstanding && msg) {
+        if (auto id = dt::client::TakeJoinRequest()) {
+            std::memset(&g_joinMsg, 0, sizeof g_joinMsg);
+            std::snprintf(g_joinMsg.m_rgchConnect, sizeof g_joinMsg.m_rgchConnect, "+connect %llu", *id);
+            msg->m_hSteamUser = 0;
+            msg->m_iCallback = kJoinRequestedCallback;
+            msg->m_pubParam = reinterpret_cast<uint8*>(&g_joinMsg);
+            msg->m_cubParam = int(sizeof g_joinMsg);
+            g_joinOutstanding = true;
+            DT_INFO("handing the game a join request: %s", g_joinMsg.m_rgchConnect);
+            return true;
+        }
+    }
+    return o_GetNextCallback(pipe, msg);
+}
+
+void H_FreeLastCallback(HSteamPipe pipe) {
+    if (g_joinOutstanding) {  // ours, not Steam's
+        g_joinOutstanding = false;
+        return;
+    }
+    o_FreeLastCallback(pipe);
 }
 
 // ---- import table patching ----
@@ -269,14 +320,46 @@ int PatchImports(HMODULE exe, const char* dllName, Hook* hooks, int count) {
     return patched;
 }
 
+// "F1".."F12", "Insert", "Home", "End", "PageUp", "PageDown", "Pause", "ScrollLock" -> virtual key.
+unsigned KeyCode(const std::string& name) {
+    std::string n;
+    for (char c : name) n += char(std::tolower(static_cast<unsigned char>(c)));
+    if (n.size() >= 2 && n[0] == 'f') {
+        int f = std::atoi(n.c_str() + 1);
+        if (f >= 1 && f <= 12) return unsigned(VK_F1 + f - 1);
+    }
+    static const std::map<std::string, unsigned> named = {
+        {"insert", VK_INSERT}, {"home", VK_HOME},   {"end", VK_END},         {"pageup", VK_PRIOR},
+        {"pagedown", VK_NEXT}, {"pause", VK_PAUSE}, {"scrolllock", VK_SCROLL}};
+    auto it = named.find(n);
+    return it == named.end() ? 0 : it->second;
+}
+
 void Init() {
     std::string dir = ModuleDir();
     dt::log::Open(dir + "dtclient.log", 2 * 1024 * 1024, false);
     DT_INFO("dtclient %s loaded", kModVersion);
 
+    dt::client::BrowserConfig browser;
     std::string err;
-    if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err))
+    if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err)) {
         g_toastsWanted = doc->Get("ui").GetBool("toasts", true);
+        const auto& b = doc->Get("browser");
+        browser.enabled = b.GetBool("enabled", true);
+        std::string key = b.GetString("key", "F7");
+        if (unsigned vk = KeyCode(key)) {
+            browser.key = vk;
+            browser.keyName = key;
+        } else {
+            DT_WARN("[browser] key = \"%s\" is not a key the browser knows; using F7", key.c_str());
+        }
+        browser.scale = b.GetFloat("scale", 1.0);
+        if (!(browser.scale >= 0.5 && browser.scale <= 3.0)) browser.scale = 1.0;
+        browser.listPath = b.GetString("servers", "");
+    }
+    browser.toasts = g_toastsWanted;
+    browser.dataPack = dir + "data.pack";
+    browser.gameDir = dir;
 
     HMODULE steam = GetModuleHandleA("steam_api64.dll");
     if (!steam) {
@@ -302,7 +385,8 @@ void Init() {
         {"SteamAPI_ISteamNetworkingSockets_CloseConnection", reinterpret_cast<void*>(&H_Close), reinterpret_cast<void**>(&o_Close)},
         {"SteamAPI_ISteamNetworkingUtils_SetGlobalCallback_SteamNetConnectionStatusChanged", reinterpret_cast<void*>(&H_SetGlobalCb), reinterpret_cast<void**>(&o_SetGlobalCb)},
     };
-    int n = PatchImports(GetModuleHandleW(nullptr), "steam_api64.dll", hooks, int(std::size(hooks)));
+    HMODULE exe = GetModuleHandleW(nullptr);
+    int n = PatchImports(exe, "steam_api64.dll", hooks, int(std::size(hooks)));
     if (n != int(std::size(hooks))) {
         DT_ERROR("hooked %d of %zu imports; the game's imports changed. The mod is off", n, std::size(hooks));
         // Put back what was changed so the game runs unmodified.
@@ -316,6 +400,31 @@ void Init() {
         return;
     }
     DT_INFO("ready: dtserver IDs dial by address, other dials go to Steam");
+
+    // The browser's JOIN needs both dispatch imports; without them it still lists servers and
+    // copies IDs for the game's JOIN box.
+    Hook dispatch[] = {
+        {"SteamAPI_ManualDispatch_GetNextCallback", reinterpret_cast<void*>(&H_GetNextCallback), reinterpret_cast<void**>(&o_GetNextCallback)},
+        {"SteamAPI_ManualDispatch_FreeLastCallback", reinterpret_cast<void*>(&H_FreeLastCallback), reinterpret_cast<void**>(&o_FreeLastCallback)},
+    };
+    int d = PatchImports(exe, "steam_api64.dll", dispatch, int(std::size(dispatch)));
+    if (d == int(std::size(dispatch))) {
+        dt::client::BrowserSetJoinHook(true);
+    } else {
+        DT_WARN("hooked %d of 2 Steam dispatch imports; the browser cannot join, only copy IDs", d);
+        if (d) {  // put back the one that was changed
+            Hook undo[2];
+            int u = 0;
+            void* scratch[2];
+            for (auto& h : dispatch)
+                if (*h.original) {
+                    undo[u] = {h.name, *h.original, &scratch[u]};
+                    ++u;
+                }
+            PatchImports(exe, "steam_api64.dll", undo, u);
+        }
+    }
+    dt::client::BrowserStart(browser);
 }
 
 }  // namespace

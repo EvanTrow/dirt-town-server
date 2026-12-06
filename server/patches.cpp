@@ -3,6 +3,8 @@
 // networking) needs no patch, so a game update degrades features instead of breaking the server.
 #include <windows.h>
 
+#include <cstring>
+#include <iterator>
 #include <mutex>
 
 #include "../common/aob.h"
@@ -39,8 +41,28 @@ constexpr int kHideJccOffset = 13;
 constexpr std::uint8_t kHideOn[2] = {0x90, 0xE9};   // nop; jmp rel32 (same target, same next ip)
 constexpr std::uint8_t kHideOff[2] = {0x0F, 0x85};  // jne rel32
 
+// RE ledger Q10, build 27140130: the offscreen flag at 0x142712821, which the release build's
+// argument parser never sets (`--offscreen` is refused). The renderer's frame-ready check
+// (0x1412e3490) reads it first:
+//   sub rsp,0x38; cmp byte [rip+flag],0; je <window>; movzx eax,byte [rip+flag-1]; test al,al; je
+// With it set the window loop opens a hidden window, never claims it for the GPU (no swapchain,
+// nothing presented) and sends audio to the dummy device. It must be set before the window opens.
+constexpr const char* kOffscreenSig =
+    "48 83 EC 38 80 3D ?? ?? ?? ?? 00 74 ?? 0F B6 05 ?? ?? ?? ?? 84 C0 74 ??";
+constexpr int kOffscreenDispOffset = 6;   // rel32 of the cmp
+constexpr int kOffscreenNextIp = 11;      // the cmp ends here
+
+// Offscreen, the game paces its frames itself (0x1412e3390): it sleeps until the next frame time,
+// then moves that on by an interval in nanoseconds held in .data (0x141ae4ec0, 16666667 = 60 fps).
+//   call <SDL_GetTicksNS>; mov rcx,[rbx+0x28]; mov rdx,rax; cmp rax,rcx; jb <sleep>; mov rax,[rip+interval]
+constexpr const char* kFrameIntervalSig =
+    "E8 ?? ?? ?? ?? 48 8B 4B 28 48 89 C2 48 39 C8 0F 82 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 4C 8D 04 41";
+constexpr int kFrameIntervalDisp = 24;
+constexpr int kFrameIntervalNextIp = 28;
+
 std::mutex g_mu;
 std::uint8_t* g_capSite = nullptr;
+bool g_offscreen = false;
 int g_cap = kGameCap;
 std::uint8_t* g_hideSite = nullptr;
 bool g_hide = false;
@@ -132,7 +154,103 @@ bool HideApplied() {
     return g_hide;
 }
 
+bool OffscreenApplied() {
+    std::lock_guard lk(g_mu);
+    return g_offscreen;
+}
+
+namespace {
+void ApplyOffscreen() {
+    std::lock_guard lk(g_mu);
+    if (!Cfg().offscreen) {
+        SetStatus("offscreen", false, "off in dtserver.toml ([render] offscreen = false): the game draws to its window");
+        return;
+    }
+    auto pat = aob::ParsePattern(kOffscreenSig);
+    auto hits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *pat, 4);
+    if (hits.size() != 1) {
+        std::string d = "signature matched " + std::to_string(hits.size()) + " time(s) in game build " +
+                        std::to_string(Cfg().buildId) + "; the game draws to its window";
+        SetStatus("offscreen", false, d);
+        DT_ERROR("patch offscreen off: %s", d.c_str());
+        return;
+    }
+    std::int32_t disp;
+    std::memcpy(&disp, hits[0] + kOffscreenDispOffset, 4);
+    auto* flag = reinterpret_cast<volatile std::uint8_t*>(hits[0] + kOffscreenNextIp + disp);
+    *flag = 1;  // .bss, already writable
+    g_offscreen = true;
+    std::string detail = "hidden window, nothing presented, audio to the dummy device";
+
+    int fps = Cfg().maxFps;
+    if (fps > 0) {
+        auto ipat = aob::ParsePattern(kFrameIntervalSig);
+        auto ihits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *ipat, 4);
+        if (ihits.size() == 1) {
+            std::memcpy(&disp, ihits[0] + kFrameIntervalDisp, 4);
+            auto* interval = reinterpret_cast<std::uint64_t*>(ihits[0] + kFrameIntervalNextIp + disp);
+            DWORD old;
+            if (VirtualProtect(interval, 8, PAGE_READWRITE, &old)) {
+                *interval = 1'000'000'000ull / std::uint64_t(fps);
+                VirtualProtect(interval, 8, old, &old);
+                detail += "; " + std::to_string(fps) + " frames a second";
+                if (fps < 30) detail += " (below 30 the simulation runs slower than real time)";
+            }
+        } else {
+            detail += "; frame pacing signature missing, the game's 60 frames a second";
+        }
+    }
+    SetStatus("offscreen", true, detail);
+    DT_INFO("patch: offscreen on (flag at %p): %s", (const void*)flag, detail.c_str());
+}
+}  // namespace
+
+namespace {
+// RE ledger Q10. The game draws through SDL3's GPU API, linked into the exe. Every draw and blit
+// ends in one of these SDL functions, each of which names itself in its parameter checks. Making
+// them return at once leaves render passes, uploads, compute, fences and read-backs working, but
+// no triangle is ever shaded: on llvmpipe one drawn frame cost ~5 s of CPU, which a server can't
+// spend. Compute dispatches must stay: the grains (falling soil) are simulated by compute shaders
+// and read back every tick, and the ground kernel they collide with is compute too.
+constexpr const char* kDrawFns[] = {
+    "SDL_DrawGPUPrimitives_REAL",         "SDL_DrawGPUIndexedPrimitives_REAL",
+    "SDL_DrawGPUPrimitivesIndirect_REAL", "SDL_DrawGPUIndexedPrimitivesIndirect_REAL",
+    "SDL_BlitGPUTexture_REAL",
+};
+
+void ApplyNoDraw() {
+    std::lock_guard lk(g_mu);
+    if (Cfg().draw) {
+        SetStatus("no_draw", false, "off ([render] draw = true): the game renders every frame");
+        return;
+    }
+    void* fns[std::size(kDrawFns)] = {};
+    for (std::size_t i = 0; i < std::size(kDrawFns); ++i) {
+        fns[i] = aob::FunctionNamingString(kDrawFns[i]);
+        if (!fns[i]) {
+            std::string d = std::string("no unique function names ") + kDrawFns[i] + " in game build " +
+                            std::to_string(Cfg().buildId) + "; the game renders every frame";
+            SetStatus("no_draw", false, d);
+            DT_ERROR("patch no_draw off: %s", d.c_str());
+            return;
+        }
+    }
+    const std::uint8_t ret = 0xC3;
+    for (void* f : fns)
+        if (!aob::WriteCode(f, &ret, 1)) {
+            SetStatus("no_draw", false, "VirtualProtect failed");
+            return;
+        }
+    SetStatus("no_draw", true, "draws and blits do nothing; compute (grains, ground) still runs");
+    DT_INFO("patch: no_draw on (%zu SDL functions return at once)", std::size(kDrawFns));
+}
+}  // namespace
+
 void PatchesApply() {
+    ApplyOffscreen();
+    ApplyNoDraw();
+    TuneGameSettings();
+    DirectHostInstall();
     std::string detail;
     int want = Cfg().playerCap;
     if (want != kGameCap) {
@@ -149,7 +267,6 @@ void PatchesApply() {
     }
     std::lock_guard lk(g_mu);
     SetStatus("autosave", false, "waits on RE ledger Q5 (the save routine)");
-    SetStatus("auto_host_call", false, "waits on RE ledger Q4; [autohost] input script used instead");
 }
 
 std::vector<PatchStatus> PatchesStatus() {

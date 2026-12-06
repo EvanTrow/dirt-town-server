@@ -111,7 +111,7 @@ std::string Execute(const std::string& line) {
     std::ostringstream o;
     if (c == "help") {
         o << "status | players | kick <player> [reason] | ban <player|steamid|ip> [reason] | unban <steamid|ip>\n"
-             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | save | stop [seconds] [reason]\n"
+             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | json | save | stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
     } else if (c == "status") {
         const auto& cfg = Cfg();
@@ -120,6 +120,7 @@ std::string Execute(const std::string& line) {
         o << Fmt("hosting   %s\n", NetIsHosting() ? "yes" : (NetAvailable() ? "no (the game has not opened a session)" : "no (GNS not loaded)"));
         o << Fmt("players   %d connected, cap %d including the server's own seat\n", NetPlayerCount(), CurrentCap());
         o << Fmt("site      %s\n", QuerySite().c_str());
+        o << Fmt("host      %s\n", DirectHostState().c_str());
         o << Fmt("autohost  %s\n", AutohostState().c_str());
         o << Fmt("uptime    %.0f s\n", NowS());
         o << Fmt("stop      %s", StopPending() ? "pending" : "no");
@@ -183,6 +184,32 @@ std::string Execute(const std::string& line) {
         std::string detail;
         bool ok = PatchSetHide(on, &detail);
         return (ok ? "" : "hide unchanged: ") + detail;
+    } else if (c == "json") {
+        // One reply for the web manager: status, players and patches.
+        const auto& cfg = Cfg();
+        o << "{\"name\":\"" << JsonEscape(cfg.name) << "\",\"server_id\":\"" << ServerSteamId()
+          << "\",\"endpoint\":\"" << JsonEscape(FormatEndpoint(cfg.publicEndpoint)) << "\",\"hosting\":"
+          << (NetIsHosting() ? "true" : "false") << ",\"players_connected\":" << NetPlayerCount()
+          << ",\"cap\":" << CurrentCap() << ",\"site\":\"" << JsonEscape(QuerySite()) << "\",\"host\":\""
+          << JsonEscape(DirectHostState()) << "\",\"autohost\":\"" << JsonEscape(AutohostState())
+          << "\",\"hide\":" << (HideApplied() ? "true" : "false") << ",\"uptime_s\":" << Fmt("%.0f", NowS())
+          << ",\"stop_pending\":" << (StopPending() ? "true" : "false") << ",\"motd\":\"" << JsonEscape(cfg.motd)
+          << "\",\"version\":\"" << JsonEscape(kShimVersion) << "\",\"build_id\":" << cfg.buildId << ",\"players\":[";
+        auto rows = NetPlayers();
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            auto& r = rows[i];
+            o << (i ? "," : "") << "{\"index\":" << i << ",\"conn\":" << r.conn << ",\"steam_id\":\"" << r.steamId
+              << "\",\"name\":\"" << JsonEscape(r.name) << "\",\"address\":\"" << JsonEscape(r.address)
+              << "\",\"state\":\"" << StateName(r.state) << "\",\"ping_ms\":" << r.pingMs
+              << ",\"quality\":" << Fmt("%.2f", r.quality) << ",\"connected_s\":" << Fmt("%.0f", r.connectedS)
+              << ",\"mod\":\"" << JsonEscape(r.modVersion) << "\"}";
+        }
+        o << "],\"patches\":[";
+        auto st = PatchesStatus();
+        for (std::size_t i = 0; i < st.size(); ++i)
+            o << (i ? "," : "") << "{\"name\":\"" << JsonEscape(st[i].name) << "\",\"applied\":"
+              << (st[i].applied ? "true" : "false") << ",\"detail\":\"" << JsonEscape(st[i].detail) << "\"}";
+        o << "]}";
     } else if (c == "patches") {
         auto st = PatchesStatus();
         for (std::size_t i = 0; i < st.size(); ++i)
@@ -325,7 +352,7 @@ void ConsolePump() {
         batch.swap(g_queue);
     }
     for (auto& cmd : batch) {
-        DT_INFO("console> %s", cmd.line.c_str());
+        if (cmd.line != "json") DT_INFO("console> %s", cmd.line.c_str());  // the web manager polls json
         std::string out = Execute(cmd.line);
         if (cmd.reply) {
             std::lock_guard lk(cmd.reply->mu);

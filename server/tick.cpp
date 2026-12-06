@@ -1,6 +1,8 @@
 // The server loop, driven by the game calling SteamAPI_ManualDispatch_RunFrame every frame.
 #include <windows.h>
 
+#include <cstring>
+
 #include "../common/log.h"
 #include "server.h"
 
@@ -14,13 +16,16 @@ std::string g_stopReason;
 int g_lastAnnounce = -1;
 bool g_autosaveWarned = false;
 
+// The game's window is SDL's ("SDL_app"). Offscreen it is hidden, so it is found by its class.
 void CloseGameWindow() {
     EnumWindows(
         [](HWND w, LPARAM) -> BOOL {
             DWORD pid = 0;
             GetWindowThreadProcessId(w, &pid);
-            if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER))
-                PostMessageW(w, WM_CLOSE, 0, 0);
+            if (pid != GetCurrentProcessId() || GetWindow(w, GW_OWNER)) return TRUE;
+            char cls[64] = {};
+            GetClassNameA(w, cls, sizeof cls);
+            if (std::strcmp(cls, "SDL_app") == 0 || IsWindowVisible(w)) PostMessageW(w, WM_CLOSE, 0, 0);
             return TRUE;
         },
         0);

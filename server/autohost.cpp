@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 
@@ -49,7 +50,10 @@ HWND FindGameWindow() {
             auto c = reinterpret_cast<Ctx*>(p);
             DWORD pid = 0;
             GetWindowThreadProcessId(w, &pid);
-            if (pid == c->pid && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) {
+            if (pid != c->pid || GetWindow(w, GW_OWNER)) return TRUE;
+            char cls[64] = {};
+            GetClassNameA(w, cls, sizeof cls);
+            if (std::strcmp(cls, "SDL_app") == 0 || IsWindowVisible(w)) {  // offscreen it is hidden
                 c->found = w;
                 return FALSE;
             }
@@ -297,6 +301,11 @@ void AutohostTick() {
     if (g_state == State::Off) return;
     if (c.autohostRecord) {
         RecordTick();
+        return;
+    }
+    if (DirectHostEnabled()) {
+        g_state = State::Off;
+        g_note = "off: [host] opens the site at start-up";
         return;
     }
     if (!c.autohost || c.autohostSteps.empty()) {

@@ -21,4 +21,4 @@ cmake --build "$root\build"
 if ($LASTEXITCODE) { throw "build failed" }
 & "$root\build\dt_tests.exe" (Get-ChildItem "$root\deploy\*.toml.example").FullName
 if ($LASTEXITCODE) { throw "unit tests failed" }
-Write-Host "Built: build\steam_api64.dll (server shim), build\version.dll (client mod), build\dtbrowser.exe"
+Write-Host "Built: build\steam_api64.dll (server shim), build\version.dll (client mod with the in-game server browser)"

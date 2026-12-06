@@ -32,6 +32,8 @@ Sources: REA `inspect_pe_imports` on `dirttown.exe`, REA `inspect_native_exports
 
 **Conclusion.** A from-scratch server is not workable, because the host must run the full GPU soil and water simulation and the physics. The dedicated server will therefore be **the real game running as a headless host**, with a replacement `steam_api64.dll` that runs it without Steam. Clients reach it over UDP through a small client mod. Client-to-client links keep using normal Steam P2P.
 
+**Later (2026-12-06): no GPU or screen needed.** The shim now turns on the game's own offscreen mode, stops it drawing, paces it at 30 frames a second and opens the hosted site straight from start-up (ledger Q4, Q10). Only the simulation's compute work is left, and Mesa's llvmpipe runs it on about 4 CPU cores. A web manager (`deploy/manager/`) runs the server and changes its site and settings, so neither VNC nor the menus are needed.
+
 ## Design
 
 ```

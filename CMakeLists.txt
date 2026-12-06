@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(dirttown_dedicated LANGUAGES CXX)
 
 # Everything here is a Windows x64 binary: the server shim runs inside the Windows game under
-# Wine/Proton on Linux, and the client mod and browser run on players' PCs.
+# Wine/Proton on Linux, and the client mod (with its in-game server browser) runs on players' PCs.
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Build for Windows x64 (MSVC or clang-cl).")
 endif()
@@ -17,6 +17,7 @@ endif()
 
 add_library(dt_common STATIC
   common/aob.cpp
+  common/filehash.cpp
   common/log.cpp
   common/sidechannel.cpp
   common/steamid_codec.cpp
@@ -30,6 +31,7 @@ add_library(dtserver SHARED
   server/config.cpp
   server/console.cpp
   server/datadir.cpp
+  server/directhost.cpp
   server/fake_steam.cpp
   server/net.cpp
   server/patches.cpp
@@ -39,29 +41,24 @@ target_link_libraries(dtserver PRIVATE dt_common ws2_32)
 set_target_properties(dtserver PROPERTIES OUTPUT_NAME steam_api64)
 
 # dtclient: version.dll proxy dropped into players' game folders.
+# The in-game server browser (F7) is part of it.
 add_library(dtclient SHARED
+  client/browser.cpp
   client/dtclient.cpp
+  client/serverlist.cpp
   client/toast.cpp
   client/version_proxy.cpp)
-target_link_libraries(dtclient PRIVATE dt_common)
+target_link_libraries(dtclient PRIVATE dt_common ws2_32 shell32)
 set_target_properties(dtclient PROPERTIES OUTPUT_NAME version)
-
-# dtbrowser: server browser (plan step A).
-add_executable(dtbrowser WIN32 launcher/dtbrowser.cpp)
-target_link_libraries(dtbrowser PRIVATE dt_common ws2_32 comctl32 shell32)
-target_compile_definitions(dtbrowser PRIVATE UNICODE _UNICODE)
-if(MSVC)
-  target_link_options(dtbrowser PRIVATE "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'")
-endif()
 
 # Interop spike (plan phase 2); see docs/runbook.md.
 add_executable(dt_spike tests/spike.cpp)
 target_link_libraries(dt_spike PRIVATE dt_common)
 
-add_executable(dt_tests tests/unit_tests.cpp)
-target_link_libraries(dt_tests PRIVATE dt_common)
+add_executable(dt_tests tests/unit_tests.cpp client/serverlist.cpp)
+target_link_libraries(dt_tests PRIVATE dt_common ws2_32)
 enable_testing()
 add_test(NAME unit COMMAND dt_tests
   ${CMAKE_SOURCE_DIR}/deploy/dtserver.toml.example
   ${CMAKE_SOURCE_DIR}/deploy/dtclient.toml.example
-  ${CMAKE_SOURCE_DIR}/deploy/servers.toml.example)
+  ${CMAKE_SOURCE_DIR}/deploy/dtservers.toml.example)

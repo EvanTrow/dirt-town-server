@@ -96,6 +96,16 @@ bool LoadConfig(std::string* error) {
 
     c.autosaveMinutes = int(doc->Get("autosave").GetInt("interval_min", c.autosaveMinutes));
 
+    const auto& h = doc->Get("host");
+    c.hostSite = h.GetString("site", c.hostSite);
+    c.hostSave = h.GetString("save", c.hostSave);
+
+    const auto& r = doc->Get("render");
+    c.offscreen = r.GetBool("offscreen", c.offscreen);
+    c.draw = r.GetBool("draw", c.draw);
+    c.maxFps = int(r.GetInt("max_fps", c.maxFps));
+    c.lowSettings = r.GetBool("low_settings", c.lowSettings);
+
     if (c.publicIp.empty()) {
         if (error) *error = "[server] public_ip is required: it is the address players reach and goes into the server ID";
         return false;

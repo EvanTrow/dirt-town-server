@@ -40,10 +40,31 @@ map_address_only_players = true
 connect_timeout_ms = 10000
 connected_timeout_ms = 20000
 
+[host]
+# The site the server opens and hosts as it starts, with no menus (docs/re-ledger.md Q4).
+# A built-in site's name (flower_hill, valley) or a path to a site's .toml. Empty = the game
+# starts at its menu, and [autohost] or a person over VNC has to host.
+site = "flower_hill"
+# Empty or "latest" = the site's latest save; "new" = start the site over; or a save file's name
+# in the saves folder (flower_hill.2.save), or a path.
+save = ""
+
+[render]
+# The game's own offscreen mode: a hidden window, no swapchain, no sound (docs/re-ledger.md Q10).
+offscreen = true
+# false: the game's draw calls do nothing, so only the soil and grain simulation reach the GPU,
+# and Mesa's llvmpipe can run it on the CPU (about 4 cores). true only to watch over VNC.
+draw = false
+# Offscreen frames a second. The game runs at most 2 ticks a frame, so keep this at least half of
+# the game's tick_hz (60), or the simulation slows. 0 = the game's own 60.
+max_fps = 30
+# Offscreen: write a small window and the lowest graphics into the game's settings at every start.
+low_settings = true
+
 [autohost]
-# The release game has no --host flag, so the server opens its session through the menus.
-# The script stops as soon as the game starts hosting. Record the steps once against your
-# build (docs/runbook.md, "Recording the autohost script").
+# Only needed when [host] site is empty: opens the session through the menus by replaying
+# recorded clicks. The script stops as soon as the game starts hosting. Record the steps once
+# against your build (docs/runbook.md, "Recording the autohost script").
 enabled = false
 start_delay_s = 20        # after the first frame; the start screen takes ~20 s to build
 step_delay_ms = 750       # default pause after each step
@@ -57,5 +78,6 @@ steps = [
 ]
 
 [autosave]
-# Not available yet: the game's save routine is not mapped (docs/re-ledger.md Q5).
+# Not available yet (docs/re-ledger.md Q5). The game itself already saves the hosted site every
+# 5 minutes and as it closes.
 interval_min = 0

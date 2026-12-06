@@ -1,8 +1,11 @@
-# The image needs only the Linux scripts. Keep build output and the game copies in run/ out of
-# the build context.
+# The image needs only the Linux scripts, the web manager and the example config. Keep build
+# output and the game copies in run/ out of the build context.
 *
 !deploy/linux/
 !deploy/docker/
+!deploy/manager/
+!deploy/dtserver.toml.example
 deploy/docker/game/
 deploy/docker/dist/
 deploy/docker/.env
+deploy/manager/__pycache__/

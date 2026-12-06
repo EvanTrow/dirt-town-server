@@ -56,6 +56,22 @@ struct Config {
     // [autosave]
     int autosaveMinutes = 0;  // waits on the save routine (RE ledger Q5)
 
+    // [host]: what the server hosts, opened from the game's start-up with no menus (directhost.cpp)
+    std::string hostSite;  // a site's stem (data/sites/<stem>/<stem>.toml) or a path; empty = menus
+    std::string hostSave;  // empty or "latest" = the site's latest save; "new" = a fresh start;
+                           // otherwise a save file name in the saves folder, or a path
+
+    // [render]
+    // The game's own offscreen mode (RE ledger Q10): a hidden window, no swapchain, nothing
+    // presented, audio to the dummy device. Nobody watches a server, so this is the default.
+    bool offscreen = true;
+    bool draw = false;  // false: SDL's draw and blit calls do nothing (RE ledger Q10), so
+                        // only compute (grains, ground) reaches the GPU; llvmpipe can carry it
+    int maxFps = 30;  // offscreen frames a second (the game's own pacing; it runs at most 2 ticks a
+                      // frame, so below tick_hz/2 the simulation slows). 0 = the game's 60
+    bool lowSettings = true;  // offscreen: write a small window and the lowest graphics into the
+                              // game's settings.machine.toml at start (less memory, less GPU work)
+
     // derived
     std::string baseDir;  // folder of the game exe, with trailing slash
     Endpoint publicEndpoint;
@@ -110,6 +126,7 @@ void ConsolePump();
 void QueryStart();
 void QueryStop();
 void QuerySetSite(const std::string& site);
+std::string JsonEscape(const std::string& s);
 std::string QuerySite();
 
 // ---- patches and startup (patches.cpp, autohost.cpp) ---------------------------------------
@@ -122,10 +139,16 @@ void PatchesApply();
 std::vector<PatchStatus> PatchesStatus();
 bool PatchSetCap(int cap, std::string* detail);
 bool PatchSetHide(bool on, std::string* detail);
+bool OffscreenApplied();
 bool HideApplied();
 int CurrentCap();
 
 void AutohostTick();
+void DirectHostInstall();      // directhost.cpp, before the window loop starts
+bool DirectHostEnabled();
+std::string DirectHostState();
+std::string GameDataHome();    // <data folder>/Dirt Town/<account id>/ (backslashes), with the slash
+void TuneGameSettings();       // [render] low_settings, before the game reads its settings
 std::string AutohostState();
 
 // ---- lifecycle (tick.cpp) ------------------------------------------------------------------

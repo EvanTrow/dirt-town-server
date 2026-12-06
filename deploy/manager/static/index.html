@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirt Town server</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1 id="title">Dirt Town server</h1>
+    <span id="pill" class="pill">…</span>
+  </div>
+  <div class="controls">
+    <label class="inline">Warn players for <input id="warn" type="number" min="0" max="600" value="10"> s</label>
+    <button id="btn-start" class="primary">Start</button>
+    <button id="btn-restart">Restart</button>
+    <button id="btn-stop">Stop</button>
+    <button id="btn-kill" class="danger quiet" title="End the game at once, without saving">Kill</button>
+  </div>
+</header>
+<nav id="tabs">
+  <a href="#overview">Overview</a>
+  <a href="#site">Site</a>
+  <a href="#settings">Settings</a>
+  <a href="#saves">Saves</a>
+  <a href="#bans">Bans</a>
+  <a href="#console">Console</a>
+  <a href="#logs">Logs</a>
+</nav>
+<div id="banner" class="banner hidden"></div>
+<main>
+  <section id="tab-overview" class="tab">
+    <div class="grid">
+      <div class="card">
+        <h2>Server</h2>
+        <dl id="status" class="kv"></dl>
+      </div>
+      <div class="card">
+        <h2>Performance</h2>
+        <dl id="metrics" class="kv"></dl>
+        <p class="note" id="metrics-note"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Players <span id="pcount" class="muted"></span></h2>
+      <div class="scroll"><table id="players" class="table"></table></div>
+      <form id="say-form" class="row">
+        <input id="say" placeholder="Message to players who have dtclient" maxlength="300">
+        <button>Say</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="tab-site" class="tab">
+    <div class="card">
+      <h2>Hosted site</h2>
+      <p class="note">The server opens this site and hosts it as it starts, with no menus. Switching restarts the
+        server: players are warned, the game saves the current site as it closes, then it opens the new one.</p>
+      <p id="site-current" class="current"></p>
+      <h3>Site</h3>
+      <div id="site-list" class="choices"></div>
+      <div class="row">
+        <label class="grow">Or a site's .toml path <input id="site-custom" placeholder="Z:\path\to\site\site.toml"></label>
+      </div>
+      <h3>Save</h3>
+      <div id="save-list" class="choices"></div>
+      <div class="row end">
+        <label class="inline"><input id="site-restart" type="checkbox" checked> <span id="site-restart-label">Restart now</span></label>
+        <button id="site-apply" class="primary">Host this site</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-settings" class="tab">
+    <div id="settings-form"></div>
+    <div class="card">
+      <h2>Game settings</h2>
+      <p class="note" id="game-path"></p>
+      <div id="game-form"></div>
+    </div>
+    <div id="savebar" class="savebar hidden">
+      <span id="savebar-text"></span>
+      <button id="settings-revert">Undo</button>
+      <button id="settings-save" class="primary">Save changes</button>
+    </div>
+  </section>
+
+  <section id="tab-saves" class="tab">
+    <div class="card">
+      <h2>Saves</h2>
+      <p class="note">The game writes its save every 5 minutes and as it closes, so a file it is using is replaced,
+        removed or restored with the server stopped. With “restart” ticked, the server stops for it and starts again.</p>
+      <div class="scroll"><table id="saves" class="table"></table></div>
+      <form id="upload-form" class="row">
+        <input id="upload-file" type="file" accept=".save">
+        <label class="inline"><input id="upload-restart" type="checkbox" checked> Restart</label>
+        <button class="primary">Upload</button>
+      </form>
+      <p class="note">An upload with the same name as a save moves that save to the backups first.</p>
+    </div>
+    <div class="card">
+      <h2>Backups</h2>
+      <p class="note">The game keeps earlier saves here, and removed or replaced saves land here too. Restore copies
+        one back over its save.</p>
+      <div class="scroll"><table id="backups" class="table"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-bans" class="tab">
+    <div class="card">
+      <h2>Bans</h2>
+      <p class="note" id="bans-source"></p>
+      <ul id="bans" class="list"></ul>
+      <form id="ban-form" class="row">
+        <input id="ban-entry" placeholder="SteamID64 or IPv4 address" required>
+        <input id="ban-note" placeholder="Note (optional)" class="grow">
+        <button class="primary">Ban</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="tab-console" class="tab">
+    <div class="card">
+      <h2>Console</h2>
+      <pre id="console-out" class="term"></pre>
+      <form id="console-form" class="row">
+        <input id="console-in" class="grow mono" placeholder="help" autocomplete="off" spellcheck="false">
+        <button class="primary">Send</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="tab-logs" class="tab">
+    <div class="card">
+      <div class="row">
+        <select id="log-source">
+          <option value="server">Server (dtserver.log)</option>
+          <option value="game">Game log</option>
+          <option value="output">Process output</option>
+        </select>
+        <select id="log-lines">
+          <option>200</option><option selected>500</option><option>2000</option>
+        </select>
+        <label class="inline"><input id="log-follow" type="checkbox" checked> Follow</label>
+        <button id="log-refresh">Refresh</button>
+        <span id="log-path" class="muted grow right"></span>
+      </div>
+      <pre id="log-out" class="term tall"></pre>
+    </div>
+  </section>
+</main>
+<footer><span id="foot"></span></footer>
+<!-- The page's own yes/no box: the browser's confirm() and prompt() are blocked in some browsers. -->
+<dialog id="ask">
+  <form id="ask-form" method="dialog">
+    <p id="ask-text"></p>
+    <label id="ask-field" class="grow hidden"><span id="ask-label"></span><input id="ask-input" autocomplete="off"></label>
+    <div class="row end">
+      <button id="ask-cancel" type="button">Cancel</button>
+      <button id="ask-ok" class="primary">OK</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

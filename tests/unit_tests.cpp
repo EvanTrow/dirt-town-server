@@ -1,8 +1,13 @@
 // Unit tests for the shared code. Run: build/dt_tests.exe (exit code 0 = all passed).
+#include <winsock2.h>
+
 #include <cstdio>
 #include <string>
+#include <vector>
 
+#include "../client/serverlist.h"
 #include "../common/aob.h"
+#include "../common/filehash.h"
 #include "../common/sidechannel.h"
 #include "../common/steamid_codec.h"
 #include "../common/toml_lite.h"
@@ -102,7 +107,64 @@ static void TestAob() {
     CHECK(hits.size() == 2 && hits[0] == buf + 1 && hits[1] == buf + 7);
 }
 
+static void TestFileHash() {
+    // A file hashed in 1 MB reads equals the same bytes hashed at once, odd sizes included.
+    std::vector<unsigned char> bytes((1 << 20) * 2 + 13);
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(i * 131 + (i >> 9));
+    char tmp[MAX_PATH], path[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    GetTempFileNameA(tmp, "dth", 0, path);
+    if (std::FILE* f = std::fopen(path, "wb")) {
+        std::fwrite(bytes.data(), 1, bytes.size(), f);
+        std::fclose(f);
+    }
+    auto h = dt::HashFile(path);
+    CHECK(h && *h == dt::HashBytes(bytes.data(), bytes.size()));
+    bytes[bytes.size() / 2] ^= 1;  // one bit differs
+    CHECK(h && *h != dt::HashBytes(bytes.data(), bytes.size()));
+    CHECK(dt::HashBytes("ab", 2) != dt::HashBytes("ab\0", 3));  // the length counts
+    CHECK(dt::HashHex(0x1234).size() == 16 && dt::HashHex(0x1234) == "0000000000001234");
+    DeleteFileA(path);
+    CHECK(!dt::HashFile(path));
+}
+
+static void TestServerList() {
+    using namespace dt::client;
+    std::string json = R"({"name":"Dirt \"Town\" 1","site":"flower_hill","players":2,"cap":4,"hosting":true,"data":"00ff"})";
+    CHECK(JsonField(json, "name") == "Dirt \"Town\" 1");
+    CHECK(JsonField(json, "players") == "2");
+    CHECK(JsonField(json, "hosting") == "true");
+    CHECK(JsonField(json, "data") == "00ff");
+    CHECK(JsonField(json, "missing").empty());
+
+    dt::Endpoint ep{(203u << 24) | (0u << 16) | (113u << 8) | 10u, 27015};
+    CHECK(ResolveAddress("203.0.113.10:27015") == ep);
+    CHECK(ResolveAddress(" 203.0.113.10 ") == ep);  // default port
+    CHECK(ResolveAddress(std::to_string(dt::EncodeId(dt::IdKind::Server, ep))) == ep);
+    CHECK(!ResolveAddress(""));
+    CHECK(!ResolveAddress("203.0.113.10:99999"));
+
+    char tmp[MAX_PATH], path[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    GetTempFileNameA(tmp, "dts", 0, path);
+    std::vector<ServerEntry> list(2);
+    list[0].label = R"(Quote " and \ back)";
+    list[0].address = "203.0.113.10:27015";
+    list[1].address = "example.com:27025";
+    list[1].infoPort = 27030;
+    CHECK(SaveServers(path, list));
+    auto back = LoadServers(path);
+    CHECK(back.size() == 2);
+    if (back.size() == 2) {
+        CHECK(back[0].label == list[0].label && back[0].address == list[0].address && back[0].infoPort == 0);
+        CHECK(back[1].label.empty() && back[1].address == list[1].address && back[1].infoPort == 27030);
+    }
+    DeleteFileA(path);
+}
+
 int main(int argc, char** argv) {
+    TestFileHash();
+    TestServerList();
     TestCodec();
     TestSideChannel();
     TestToml();

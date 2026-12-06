@@ -33,7 +33,7 @@ The shim's server-side `ConnectP2P` returns a fake handle, then reports `Problem
   - Input of length 17 is checked, 16 characters with SSE and then 1 more, to be all `0`–`9`. Then it is stored as a string at `net+0x1270`, with no check on the universe or the account type.
 - **Consequence:** any 17-digit ID passes. dtserver IDs (universe 1, type 3, marker `0xD`) fall between 89227567617277952 (`0x013D000000000000`) and 89509042593988607 (`0x013DFFFFFFFFFFFF`), so they are always 17 digits.
 
-## Q4 CLI release gate: answered, and there is nothing to patch
+## Q4 CLI release gate: answered; the shim hosts through the window loop's own arguments
 
 - **`main`:** `0x141ad0d00`, signature `41 57 41 56 41 55 41 54 55 57 56 53 48 81 EC 58 09 00 00 C5 F8 11 B4 24 40 09 00 00 41 89 CC`. The first 19 bytes alone match 4 functions.
   - Arguments are compared by length and 8-byte immediates: `--version` (9), `+connect` (8, followed by an argument stored at `rsp+0x4f8`) and `+connect_lobby` (14, its number stored at `rsp+0x518`).
@@ -54,9 +54,23 @@ The shim's server-side `ConnectP2P` returns a fake handle, then reports `Problem
 - **Session start:** `0x140b352a0`, signature `41 57 41 56 41 55 41 54 55 57 56 53 48 81 EC 88 01 00 00 4C 89 C5`.
   - Called from the window loop at `0x1407a6e32` and from `0x140b04934`.
   - Handles both hosting and joining. It contains `hosting needs Steam`, `save the site in the editor before hosting`, `this site is too long to host` and `entered the lobby, but {0}`, and calls the host start at `0x140b35d96`.
-- **Next step for a direct auto-host:** find which field the window loop tests before `0x1407a6e32`, then set it (and the site) in a hook on `0x1407a5060`.
+- **Direct host (in use, `[host]`, `server/directhost.cpp`).** `main` ends by calling the window loop at `0x141ad3db1`. Its arguments:
 
-## Q5 Save routine: open
+  | Argument | Contents |
+  |---|---|
+  | `rcx` | a `std::string` (libstdc++: pointer, length, 16-byte buffer or capacity): the site `.toml` to open at start. Empty = the main menu |
+  | `rdx` | the session options above. A non-zero word at `+0x00` = host the session (0 = play alone) |
+  | `[rsp+0x20]` | byte: start the site over instead of loading its latest save |
+  | `[rsp+0x28]` | pointer to a `std::string`: a `.save` to load. Empty = the site's latest save |
+
+  The release build fills none of these from its command line, but the window loop still honours them: with a site and the host word set, it opens the site, loads its save and opens a hosted session, as the menu's **HOST** does. A site stem resolves to `<exe folder>data/sites/<stem>/<stem>.toml`, which the game finds in `data.pack`. The built-in sites are `flower_hill` and `valley` (the menu's "THE GAME'S SITES"). The exe also names `sites/crossroads/crossroads.toml`, but that file is not in the pack: the game logs `fatal: … File could not be opened for reading` and exits with code 1. Hosting `valley` from start-up was seen to work (hosting about 20 s after the restart).
+  - **Hook:** the call's `rel32` is pointed at a stub that fills the fields in from `[host]` and jumps on to the window loop with every register and stack slot as `main` left them. Call signature `48 89 7C 24 78 C6 84 24 ?? ?? 00 00 00 4C 89 9C 24 ?? ?? 00 00 E8 ?? ?? ?? ?? 48 89 F9 89 C6`, the call at + 21 (1 match). A long string is allocated with the UCRT's `malloc`, because the game frees it with the UCRT's `free`.
+  - **Seen:** on llvmpipe with no GPU the game logged `net: hosting on Steam` a few seconds after start-up, and the site was loaded about 11 s later. No menu is drawn or clicked, so `[autohost]` is no longer needed.
+
+## Q5 Save routine: open, but the game already saves on its own
+
+- **Seen on the server (2026-12-06):** while hosting, the game writes the site's save every 18000 ticks, 5 minutes at 60 ticks a second (`save: wrote …/saves/flower_hill.2.save at tick 309274`, then 327274, 345274, 363274), and once more as it closes. As it opens a site it logs `save: continuing … from …/saves/<site>.2.save`. Copies of earlier saves appear in the data home's `backup/` as `<site>.2-<UTC time>.save`. A site hosted for the first time (`valley`) wrote `valley.save`.
+- So `[autosave]` is only needed for a different interval or a save on demand (the console's `save`), which still need the routine itself.
 
 Leads: `--load-save` and `restart: relaunching %s` in `main` (`0x141ad3c26`, `0x141ad3a55`), and the per-account data home `<APPDATA>\Dirt Town\<account id>`.
 
@@ -108,3 +122,47 @@ With the shim in place and no GNS, the game:
 4. Quit with `exit: code 0` on `WM_CLOSE`.
 
 Hosting has not been run yet; it needs GNS and the autohost steps.
+
+## Q10 Headless running: answered
+
+The release game always opens a window and draws. A server needs neither, and drawing is what made a GPU necessary.
+
+- **Offscreen flag:** the byte at `0x142712821`. The argument parser never sets it (`--offscreen` is refused, Q4), but the code behind it is all there. With it set, the window loop opens a hidden window, never claims it for the GPU (no swapchain, nothing presented) and sends audio to the dummy device. It has to be set before the window opens, so the shim sets it as Steam starts.
+  - Found through the renderer's frame-ready check `0x1412e3490`, which tests it first: signature `48 83 EC 38 80 3D ?? ?? ?? ?? 00 74 ?? 0F B6 05 ?? ?? ?? ?? 84 C0 74 ??` (1 match), the flag's `rel32` at + 6.
+- **Offscreen frame pacing:** `0x1412e3390` sleeps until the frame time at `[renderer+0x28]`, then moves it on by the interval in nanoseconds held in `.data` at `0x141ae4ec0` (16666667, 60 frames a second). The shim writes `[render] max_fps` there. Signature `E8 ?? ?? ?? ?? 48 8B 4B 28 48 89 C2 48 39 C8 0F 82 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 4C 8D 04 41` (1 match), the `rel32` at + 24.
+  - **Ticks per frame:** the game runs at most 2 simulation ticks a frame, so the frame rate must be at least half of `tick_hz` or the simulation slows. At 15 frames a second the server ran only 30 ticks a second; at 30 it held 60 (3600 a minute).
+  - An earlier cap that counted `SteamAPI_RunFrame` calls halved the frame rate, because the game calls it twice a frame.
+- **The simulation runs on the GPU.** Each tick waits for the grains pass, reads it back, fills the next batch, records it and submits it, and the ground probes (`gather`) are compute dispatches too. So compute must keep running; only drawing can go.
+- **No draws (`[render] draw = false`):** the game links SDL3 statically, and SDL's checked entry points name themselves in their error strings. The shim finds each `_REAL` function from its string (the string in `.rdata`, the `lea r64,[rip+disp]` that loads it, the function start from `.pdata`) and makes it return at once (`C3`): `SDL_DrawGPUPrimitives_REAL`, `SDL_DrawGPUIndexedPrimitives_REAL`, `SDL_DrawGPUPrimitivesIndirect_REAL`, `SDL_DrawGPUIndexedPrimitivesIndirect_REAL` and `SDL_BlitGPUTexture_REAL`. Render passes still begin and end, so the GPU only clears small targets.
+- **Measured on Mesa llvmpipe (no GPU), Unraid, 30 frames a second, `graphics = "low"`, `render_scale = 50`, 640x400:**
+
+  | llvmpipe threads (`LP_NUM_THREADS`) | CPU | GPU work a frame |
+  |---|---|---|
+  | 24 (all) | 6.6 cores | 16 ms |
+  | 8 | 4.0 cores | 19 ms |
+  | 4 | 3.3 cores | 28 ms, close to the 33 ms frame |
+
+  Memory was about 5 GB. For comparison, the same server on an Intel Arc A770 uses about 1.1 cores. The ground probes match the CPU's, as on a GPU.
+- **The site's size decides it.** Those figures are Flower Hill (3810 cells when loaded). Valley (22273 cells, a 9.3 MB save) on the same llvmpipe setup with 8 threads (2026-12-06):
+  - It loaded in 71 s, against Flower Hill's 11 s.
+  - It ran at 4.6 frames a second, so only about 9 ticks a second instead of 60.
+  - Its ticks took 162 ms on average: the ground pass alone took 141 ms, spent waiting on the GPU.
+  - It used about 9 GB of memory.
+  - The shim's 10 s stop countdown took 30 s.
+
+  So without a GPU, Valley runs at about a seventh of normal speed. Big sites need a GPU.
+- **The same headless setup on an Intel Arc A770** (`draw = false`, 30 frames a second, 2026-12-06):
+
+  | Site | Ticks a minute | Tick time | GPU work a frame | CPU | Memory | Load |
+  |---|---|---|---|---|---|---|
+  | Flower Hill | 3501 (first minute) | 1.7 ms | 0.4 ms (2.5% busy, render engine) | 0.3 cores | 1.1 GB, plus 0.7 GB of video memory | 2.5 s to hosting |
+  | Valley | 3494 (first minute) | 3.8 ms | 0.5 ms | 0.5 cores | 3.7 GB | 60 s (building the site runs on the CPU) |
+
+  A second server on the same card (the live one, still drawing for VNC) kept its 3600 ticks a minute and 5.2 ms ticks.
+- **Open: a crash starting Valley over.** On the Arc, one fresh start of Valley crashed while the site was being built.
+  - The log has `crash: exception 0xc0000005`: a write inside the heap allocator (ntdll, called by ucrtbase's malloc from `dirttown.exe+0x1acc5dc`). That points to heap corruption.
+  - It came just after `map floor: ... from under the recipe's lowest bedrock`.
+  - The next fresh start loaded fine (53 s), as did one earlier on llvmpipe, so it is intermittent.
+  - Whether the game, Wine or the shim causes it is not known yet.
+  - After a crash the game stays up behind an error box, so the web manager watches for it (README).
+- **Open:** whether a full session plays correctly on llvmpipe (digging and dumping with players joined) has not been checked yet.

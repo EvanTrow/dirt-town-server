@@ -81,6 +81,8 @@ python -c "import socket;s=socket.create_connection(('127.0.0.1',27017));s.senda
 
 ## Recording the autohost script
 
+Not needed when `[host] site` is set: the server then opens and hosts its site from start-up (ledger Q4). The script is for a server that must go through the menus.
+
 The release build can't be told to host from the command line (ledger Q4), so the server replays the menu path. The shim records that path for you while you host once by hand.
 
 1. In `dtserver.toml`, set `[autohost] record = true`. Recording plays nothing, whatever `enabled` says.
@@ -120,7 +122,8 @@ Docker troubleshooting:
 
 Unraid has no `docker compose` unless the Compose Manager plugin is installed, so use `docker build` and `docker run` from the Unraid terminal.
 
-1. **Pick the GPU.**
+1. **Pick the GPU, if any.**
+   - None: the server runs on the CPU through llvmpipe (about 4 cores, 5 GB). Leave out the GPU options below.
    - An Intel Arc or AMD card on the host driver (`/dev/dri/renderD*`, as Frigate, Jellyfin and Ollama use it) needs no host changes. Pass `--device /dev/dri`. Arc needs the trixie-based image (Mesa 25).
    - For NVIDIA you need three things:
      - the Nvidia-Driver plugin, with a driver branch that supports the card (Pascal/GTX 10xx needs the 580 legacy branch; 590 and later dropped it)
@@ -141,18 +144,24 @@ Unraid has no `docker compose` unless the Compose Manager plugin is installed, s
 
    ```sh
    docker run -d --name dtserver --restart unless-stopped --stop-timeout 90 \
-     --device /dev/dri \
-     -p 27015:27015/udp -p 27016:27016/udp \
+     -p 27015:27015/udp -p 27016:27016/udp -p 8080:8080/tcp \
      -v /mnt/user/appdata/dtserver/game:/opt/dtserver/game \
      -v /mnt/user/appdata/dtserver/dist:/opt/dtserver/dist:ro \
-     -e DT_REQUIRE_GPU=1 \
      dtserver
    docker logs -f dtserver
    docker exec dtserver dtctl status
    ```
 
-6. **Forward the ports.** On the router, forward UDP 27015 and 27016 to the Unraid host, and set `public_ip` to the WAN address. Cloudflare tunnels and reverse proxies carry no game UDP.
+   With a GPU, add `--device /dev/dri` (or the NVIDIA options) and `-e DT_REQUIRE_GPU=1`. Then open `http://<unraid>:8080/`. The page has no password: put it behind a reverse proxy that asks for one (Nginx Proxy Manager's access list, or `auth_basic`), with `client_max_body_size 64m;` so save uploads fit.
+
+6. **Forward the ports.** On the router, forward UDP 27015 and 27016 to the Unraid host, and set `public_ip` to the WAN address. Cloudflare tunnels and reverse proxies carry no game UDP. Never forward 8080: the web page is plain HTTP with no password.
 7. **Check the space.** The image is a few GB, so check the free space in `docker.img` (Settings → Docker) first.
+8. **Moving a server that ran with VNC and `[autohost]`** (done on the live server on 2026-12-06):
+   - Back up `dtserver.toml`, `dist/` and the data folder's `saves/`.
+   - In `dtserver.toml`, add `[host] site` and `save = ""` (the latest save), and `[render]` with `offscreen = true`, `draw = false`, `max_fps = 30` and `low_settings = true`. Set `[autohost] enabled = false`.
+   - Put the new shim in `dist/`.
+   - Check `dtctl players`, then `docker stop -t 90` the old container: the game saves as it closes. Rename it, and set `--restart=no` on it so it stays stopped as a fallback.
+   - Run the new image without `DT_VNC`, with `-p 8080:8080/tcp` added. The server ID stays the same, because it comes from `public_ip` and the game port.
 
 1. Set up the runtime. Proton-GE with `umu-run` brings all of this itself; otherwise install Wine 9+ and set up a prefix at `/opt/dtserver/prefix`:
    - **vkd3d-proton 2.12+** (`d3d12`, `d3d12core`)

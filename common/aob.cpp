@@ -73,4 +73,36 @@ bool WriteCode(void* where, const void* bytes, std::size_t n) {
     return true;
 }
 
+void* FunctionNamingString(const char* text) {
+    Region rdata = ModuleSection(nullptr, ".rdata");
+    Region code = ModuleSection(nullptr, ".text");
+    if (!rdata.base || !code.base) return nullptr;
+    const std::size_t len = std::strlen(text) + 1;  // with the NUL
+    const std::uint8_t* str = nullptr;
+    for (const std::uint8_t* s = rdata.base; s + len <= rdata.base + rdata.size; ++s) {
+        s = static_cast<const std::uint8_t*>(std::memchr(s, text[0], std::size_t(rdata.base + rdata.size - s)));
+        if (!s || s + len > rdata.base + rdata.size) break;
+        if (std::memcmp(s, text, len) == 0 && (s == rdata.base || s[-1] == 0)) {
+            if (str) return nullptr;  // two copies: ambiguous
+            str = s;
+        }
+    }
+    if (!str) return nullptr;
+    DWORD64 imageBase = 0;
+    void* found = nullptr;
+    for (std::uint8_t* p = code.base + 3; p + 4 <= code.base + code.size; ++p) {
+        // REX.W(+R) 8D modrm(mod=00, rm=101) disp32
+        if (p[-2] != 0x8D || (p[-3] != 0x48 && p[-3] != 0x4C) || (p[-1] & 0xC7) != 0x05) continue;
+        std::int32_t disp;
+        std::memcpy(&disp, p, 4);
+        if (p + 4 + disp != str) continue;
+        auto* fn = RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(p), &imageBase, nullptr);
+        if (!fn) return nullptr;
+        void* start = reinterpret_cast<std::uint8_t*>(imageBase) + fn->BeginAddress;
+        if (found && found != start) return nullptr;
+        found = start;
+    }
+    return found;
+}
+
 }  // namespace dt::aob

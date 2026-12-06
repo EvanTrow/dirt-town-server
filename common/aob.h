@@ -33,4 +33,11 @@ std::vector<std::uint8_t*> FindAll(Region r, const Pattern& p, std::size_t maxMa
 // Writes bytes into code, flipping page protection and flushing the instruction cache.
 bool WriteCode(void* where, const void* bytes, std::size_t n);
 
+// The function in the exe that names a string: finds the NUL-terminated `text` in .rdata, then a
+// `lea r64,[rip+disp]` in .text that loads it, then that instruction's function start from the
+// exe's unwind table (.pdata). Finds code by the strings it logs, e.g. SDL's "SDL_Foo_REAL".
+// Null when the string, the reference or the unwind entry is missing, or the reference is not
+// unique (all references must sit in one function).
+void* FunctionNamingString(const char* text);
+
 }  // namespace dt::aob

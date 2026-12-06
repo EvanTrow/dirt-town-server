@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Container entrypoint: checks the game folder, finds the GPU, runs the server (run.sh), and turns
-# `docker stop` into the console's clean stop (warn players, kick them, close the game).
+# Container entrypoint: checks the game folder, finds the GPU (if any), then hands over to the web
+# manager, which runs the server (run.sh), restarts it if it dies, and turns `docker stop` into the
+# console's clean stop (warn players, kick them, close the game). With DT_WEB=0 this script runs
+# the server itself, with no web page.
 #
 #   DTSERVER_DIR      the server's game folder (a volume)              /opt/dtserver/game
 #   DT_DIST_DIR       optional: DLLs copied into the game folder at   /opt/dtserver/dist
@@ -10,6 +12,8 @@
 #   DT_STOP_REASON    shown to players on docker stop                  "the server is restarting"
 #   DT_REQUIRE_GPU    1 = refuse to start on a software Vulkan device  0
 #   DTCTL_PASSWORD    the console password, if dtserver.toml sets one
+#   DT_WEB            1 = the web manager (port 8080; no password)     1
+#   LP_NUM_THREADS    CPU threads for llvmpipe when there is no GPU    8
 #   DT_VNC            1 = show the screen over VNC (5900) and noVNC (6080); see run.sh  0
 #   DT_VNC_PASSWORD   required with DT_VNC=1
 set -euo pipefail
@@ -32,7 +36,12 @@ grep -qa DtServerShimVersion "$GAME/steam_api64.dll" 2>/dev/null \
   || die "$GAME/steam_api64.dll is not the dtserver shim; copy build\\steam_api64.dll over it (or into $DIST)"
 [ -f "$GAME/GameNetworkingSockets.dll" ] \
   || die "no GameNetworkingSockets.dll in $GAME (docs/runbook.md, \"Getting GameNetworkingSockets.dll\")"
-[ -f "$GAME/dtserver.toml" ] || die "no dtserver.toml in $GAME (start from deploy/dtserver.toml.example)"
+if [ ! -f "$GAME/dtserver.toml" ]; then
+  [ "${DT_WEB:-1}" != 0 ] || die "no dtserver.toml in $GAME (start from deploy/dtserver.toml.example)"
+  # The web page can fill it in: public_ip left empty keeps the server from starting until then.
+  sed 's/^public_ip = .*/public_ip = ""/' /opt/dtserver/dtserver.toml.example > "$GAME/dtserver.toml"
+  log "made $GAME/dtserver.toml from the example; set public_ip on the web page's Settings tab"
+fi
 
 # NVIDIA: the container toolkit mounts the driver. Older toolkits leave out the Vulkan ICD file,
 # so point the loader at the driver ourselves when it is missing.
@@ -61,9 +70,13 @@ if [ -z "$gpus" ]; then
 else
   while IFS= read -r g; do log "Vulkan device: $g"; done <<<"$gpus"
   if ! grep -qv -i 'llvmpipe' <<<"$gpus"; then
-    log "warning: only a software Vulkan device (llvmpipe). The game simulates soil and water on the GPU; this will be far too slow to play on."
+    log "no GPU: llvmpipe runs the game's GPU simulation on ${LP_NUM_THREADS:-all} CPU threads. Keep [render] draw = false (about 4 cores at 30 frames a second)."
     [ "${DT_REQUIRE_GPU:-0}" = 1 ] && die "DT_REQUIRE_GPU=1 and only a software Vulkan device was found"
   fi
+fi
+
+if [ "${DT_WEB:-1}" != 0 ]; then
+  exec python3 -u /opt/dtserver/manager/dtmanager.py
 fi
 
 child=""

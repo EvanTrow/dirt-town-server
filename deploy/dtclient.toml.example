@@ -3,3 +3,14 @@
 [ui]
 # Show server messages (MOTD, say, kick reasons, restarts) over the game.
 toasts = true
+
+[browser]
+# The in-game server browser.
+enabled = true
+# The key that opens and closes it: F1-F12, Insert, Home, End, PageUp, PageDown, Pause or ScrollLock.
+key = "F7"
+# Size, on top of the automatic scale for the screen's DPI and the game window's height.
+scale = 1.0
+# Where the server list is kept. Empty = %APPDATA%\Dirt Town\dtservers.toml, which mod managers
+# and game updates leave alone.
+servers = ""
