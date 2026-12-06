@@ -8,10 +8,12 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "../common/filehash.h"
 #include "../common/info_proto.h"
 #include "../common/log.h"
+#include "../common/modstate.h"
 #include "server.h"
 
 namespace dt::srv {
@@ -23,11 +25,31 @@ std::thread g_thread;
 std::mutex g_mu;
 std::string g_site = "(not hosting yet)";
 std::string g_dataHash;  // fingerprint of data.pack, empty until hashed
+std::vector<std::string> g_mods;  // the Mod Manager's enabled mods, JSON-escaped; only with g_hasMods
+bool g_hasMods = false;
 std::thread g_hashThread;
+
+// The mods the Dirt Town Mod Manager merged into this server's game folder, if it was used there
+// (or its _ModCache\mod_manager_state.json was copied along with data.pack).
+void ReadMods() {
+    auto mods = ReadEnabledMods(Cfg().baseDir);
+    std::lock_guard lk(g_mu);
+    if (!mods) {
+        DT_INFO("info: no Mod Manager state in %s; mods are compared by data.pack alone",
+                ModStatePath(Cfg().baseDir).c_str());
+        return;
+    }
+    g_mods.clear();
+    for (auto& m : *mods) g_mods.push_back(JsonEscape(m));
+    g_hasMods = true;
+    if (mods->empty()) DT_INFO("info: Mod Manager state: no mods enabled");
+    else DT_INFO("info: Mod Manager state: %zu mod(s) enabled: %s", mods->size(), JoinMods(*mods, 4096).c_str());
+}
 
 // Hashes data.pack once, off the game's start-up path. Players' client mods compare it with
 // their own data.pack to tell them whether their mods match this server's.
 void HashData() {
+    ReadMods();
     std::string path = Cfg().baseDir + "data.pack";
     double t0 = NowS();
     auto h = HashFile(path);
@@ -44,18 +66,31 @@ void HashData() {
 std::string BuildJson() {
     const auto& c = Cfg();
     std::string data;
+    std::vector<std::string> mods;
+    bool hasMods;
     {
         std::lock_guard lk(g_mu);
         data = g_dataHash;
+        mods = g_mods;
+        hasMods = g_hasMods;
     }
-    char buf[900];
+    char buf[1200];
     std::snprintf(buf, sizeof buf,
                   "{\"name\":\"%s\",\"site\":\"%s\",\"players\":%d,\"cap\":%d,\"hosting\":%s,\"id\":\"%llu\","
                   "\"build\":%d,\"beta\":\"%s\",\"shim\":\"%s\",\"data\":\"%s\"}",
                   JsonEscape(c.name.substr(0, 64)).c_str(), JsonEscape(QuerySite().substr(0, 64)).c_str(),
                   NetPlayerCount(), CurrentCap() - 1, NetIsHosting() ? "true" : "false", ServerSteamId(), c.buildId,
                   JsonEscape(c.betaName.substr(0, 32)).c_str(), kShimVersion, data.c_str());
-    return buf;
+    std::string json = buf;
+    if (hasMods && json.back() == '}') {
+        // As many whole names as fit; modcount tells the browser when some were left out.
+        std::string tail = "\",\"modcount\":" + std::to_string(mods.size()) + "}";
+        std::size_t used = 8 + json.size() - 1 + std::strlen(",\"mods\":\"") + tail.size();
+        std::size_t room = used < info::kMaxResponse ? info::kMaxResponse - used : 0;
+        json.pop_back();
+        json += ",\"mods\":\"" + JoinMods(mods, room) + tail;
+    }
+    return json;
 }
 
 void Loop() {

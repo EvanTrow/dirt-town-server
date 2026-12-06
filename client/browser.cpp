@@ -16,6 +16,7 @@
 
 #include "../common/filehash.h"
 #include "../common/log.h"
+#include "../common/modstate.h"
 #include "serverlist.h"
 #include "toast.h"
 
@@ -72,6 +73,7 @@ WNDPROC g_editProc = nullptr;
 std::mutex g_mu;                   // guards g_list and g_myData
 std::vector<ServerEntry> g_list;
 std::string g_myData;              // our data.pack fingerprint; empty until hashed
+std::optional<std::vector<std::string>> g_myMods;  // our Mod Manager mods; nullopt: no manager here
 bool g_hashFailed = false;
 std::atomic<bool> g_refreshing{false};
 std::atomic<bool> g_hashStarted{false};
@@ -181,18 +183,69 @@ Mods CompareMods(const ServerEntry& s, const std::string& mine, bool hashFailed)
     return s.data == mine ? Mods::Same : Mods::Different;
 }
 
+std::string NameList(const std::vector<std::string>& names, std::size_t more = 0) {
+    constexpr std::size_t kShow = 4;
+    std::string o;
+    for (std::size_t i = 0; i < names.size() && i < kShow; ++i) o += (i ? ", " : "") + names[i];
+    more += names.size() > kShow ? names.size() - kShow : 0;
+    if (more) o += " and " + std::to_string(more) + " more";
+    return o;
+}
+
+// What to change, for a server whose game data differs from ours. Names the Dirt Town Mod
+// Manager mods to turn on or off when the server reports its list.
+std::string ModsAdvice(const ServerEntry& s, const std::optional<std::vector<std::string>>& myMods) {
+    const char* generic =
+        "This server runs different game data: its mods differ from yours, and the game refuses a join when the "
+        "data differs. Enable the same mods as the server (in the Dirt Town Mod Manager, for example).";
+    if (s.modCount < 0) return generic;
+    std::vector<std::string> mine = myMods ? *myMods : std::vector<std::string>{};
+    if (s.modCount == 0)
+        return mine.empty() ? "This server runs the unmodded game, but your game data differs. Restore the vanilla "
+                              "game (no mods, Apply in the Dirt Town Mod Manager), or verify the files in Steam."
+                            : "This server runs the unmodded game. Turn off your mods (" + NameList(mine) +
+                                  ") in the Dirt Town Mod Manager, then Apply & Launch.";
+    auto has = [](const std::vector<std::string>& v, const std::string& n) {
+        return std::find(v.begin(), v.end(), n) != v.end();
+    };
+    bool partial = s.mods.size() < std::size_t(s.modCount);
+    std::vector<std::string> turnOn, turnOff;
+    for (auto& m : s.mods)
+        if (!has(mine, m)) turnOn.push_back(m);
+    if (!partial)
+        for (auto& m : mine)
+            if (!has(s.mods, m)) turnOff.push_back(m);
+    std::size_t unseen = partial ? std::size_t(s.modCount) - s.mods.size() : 0;
+    if (!turnOn.empty() || !turnOff.empty()) {
+        std::string o = "This server runs other mods.";
+        if (!turnOn.empty()) o += " Turn on: " + NameList(turnOn, unseen) + ".";
+        else if (unseen) o += " It runs " + std::to_string(s.modCount) + " mods; not all fit in its answer.";
+        if (!turnOff.empty()) o += " Turn off: " + NameList(turnOff) + ".";
+        return o + " Then Apply & Launch in the Dirt Town Mod Manager.";
+    }
+    if (!partial && mine != s.mods)
+        return "Same mods as this server, in another order. Put them in this order in the Dirt Town Mod "
+               "Manager, then Apply & Launch: " + NameList(s.mods) + ".";
+    return "Same mods as this server, but the game data still differs: a mod's version or settings differ, or the "
+           "Mod Manager has not applied your last change. Match them, then Apply & Launch.";
+}
+
 // ---- background work ----
 void StartHash() {
     if (g_hashStarted.exchange(true)) return;
     std::thread([] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         ULONGLONG t0 = GetTickCount64();
+        auto mods = ReadEnabledMods(g_cfg.gameDir);
         auto h = HashFile(g_cfg.dataPack);
         {
             std::lock_guard lk(g_mu);
+            g_myMods = mods;
             if (h) g_myData = HashHex(*h);
             else g_hashFailed = true;
         }
+        if (mods) DT_INFO("browser: Mod Manager state: %zu mod(s) enabled%s%s", mods->size(), mods->empty() ? "" : ": ",
+                          JoinMods(*mods, 4096).c_str());
         if (h) DT_INFO("browser: data.pack fingerprint %s (%llu ms)", HashHex(*h).c_str(), GetTickCount64() - t0);
         else DT_WARN("browser: cannot read %s; mods are not compared", g_cfg.dataPack.c_str());
         if (g_wnd) PostMessageW(g_wnd, WM_DT_HASHED, 0, 0);
@@ -298,18 +351,17 @@ void DoJoin() {
                       MsgKind::Warn);
     std::uint64_t id = EncodeId(IdKind::Server, *s->ep);
     Mods mods;
+    std::string advice;
     {
         std::lock_guard lk(g_mu);
         mods = CompareMods(*s, g_myData, g_hashFailed);
+        if (mods == Mods::Different) advice = ModsAdvice(*s, g_myMods);
     }
     ULONGLONG now = GetTickCount64();
     if (mods == Mods::Different && !(g_confirmId == id && now < g_confirmUntil)) {
         g_confirmId = id;
         g_confirmUntil = now + 8000;
-        return SetMsg("This server's game data differs from yours, so the game will most likely refuse the join. "
-                      "Enable the same mods as the server (in the Dirt Town Mod Manager, for example). Press JOIN "
-                      "again to try anyway.",
-                      MsgKind::Warn);
+        return SetMsg(advice + " Press JOIN again to try anyway.", MsgKind::Warn);
     }
     g_confirmId = 0;
     g_watchName = DisplayName(*s);
@@ -489,11 +541,13 @@ void Paint(HDC dc, const RECT& rc) {
     g_hits.clear();
     std::vector<ServerEntry> list;
     std::string mine;
+    std::optional<std::vector<std::string>> myMods;
     bool hashFailed;
     {
         std::lock_guard lk(g_mu);
         list = g_list;
         mine = g_myData;
+        myMods = g_myMods;
         hashFailed = g_hashFailed;
     }
     if (g_sel >= int(list.size())) g_sel = int(list.size()) - 1;
@@ -608,7 +662,7 @@ void Paint(HDC dc, const RECT& rc) {
         mc = kMuted;
         msg = "Double-click a server or press JOIN. Join from the main menu; joining from inside a site does not work.";
         if (sel && CompareMods(list[std::size_t(g_sel)], mine, hashFailed) == Mods::Different) {
-            msg = "This server runs different game data: its mods differ from yours. Enable the same mods to join.";
+            msg = ModsAdvice(list[std::size_t(g_sel)], myMods);
             mc = kAmber;
         }
     }

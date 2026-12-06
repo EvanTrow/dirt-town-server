@@ -63,7 +63,13 @@ On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux
 - `dtclient.toml`'s `[browser]` section changes the key (`key = "F8"`, say), the size, or turns the browser off.
 - Or launch the game with `+connect <server id>`. The server's console (`status`) and the web manager show its ID.
 
-**Mods and the Dirt Town Mod Manager.** The game refuses a join when the player's game data differs from the host's, so every player needs the same mods as the server. Mod managers such as the [Dirt Town Mod Manager](https://www.nexusmods.com/dirttown/mods/54) merge mods into `data.pack` (and patch `dirttown.exe` for vehicle mods). The server reports a fingerprint of its `data.pack`, and the browser compares it with the player's: **same**, or **different** in red, with a warning before JOIN. To run a modded server, apply the mods with the manager in a Windows copy of the game, then copy its `data.pack` (and `dirttown.exe`, if the manager changed it) into the server's game folder. The shim's patches find their code by signature, so check `patches` in the console after copying a patched `dirttown.exe`. dtclient changes no game files and hooks only the exe's Steam imports, so the manager's changes to `data.pack` and `dirttown.exe` don't get in its way. It has not been tried with the manager installed yet.
+**Mods and the Dirt Town Mod Manager.** The game refuses a join when the player's game data differs from the host's ("your game data differs from the host's"), so every player needs the same mods as the server. The [Dirt Town Mod Manager](https://www.nexusmods.com/dirttown/mods/54) merges mods into `data.pack`, and for any mod with a `mod.toml` it also patches `dirttown.exe`. It records the enabled mods in `_ModCache\mod_manager_state.json`.
+
+- The server reports a fingerprint of its `data.pack` and, when that state file is in its game folder, the names of its mods.
+- The browser compares both with the player's own. The **Mods** column says **same** or **different**. For a different server it says which mods to turn on or off, or that the order or a mod's version or settings differ, and it asks again before JOIN.
+- The manager builds the same `data.pack` and `dirttown.exe` from the same mods, so players who enable the same mods in the same order match the server.
+
+To run a modded server, see "Running a modded server" in [docs/runbook.md](docs/runbook.md). dtclient changes no game files and hooks only the exe's Steam imports. The manager's exe patch leaves those imports alone (it adds a `.dtvar` section), and the server shim's code signatures all still match on the patched exe. Checked on the November build: a server and a player both on the same manager-built files joined and played; with different files, the browser warned and the game refused the join.
 
 ## Docker
 

@@ -175,3 +175,28 @@ The release game always opens a window and draws. A server needs neither, and dr
   - Whether the game, Wine or the shim causes it is not known yet.
   - After a crash the game stays up behind an error box, so the web manager watches for it (README).
 - **Open:** whether a full session plays correctly on llvmpipe (digging and dumping with players joined) has not been checked yet.
+
+## Q11 Dirt Town Mod Manager: answered for v1.1 on the November build
+
+Read from the manager's v1.1 source (Nexus mod 54), 2026-12-06. The manager's GUI was never run. Its backend built the files in a scratch copy of the game, and the Steam install held them only for the join test, then got its own files back.
+
+- **What it writes:**
+  - **`data.pack`:** the "DIGP" pack, repacked from `_ModCache\VanillaUnpacked` plus the enabled mods. Loose files replace the original ones, and `.toml` files are merged key by key, in load order.
+  - **`dirttown.exe`:** patched by `dirttown_addons.patch_exe` when any enabled mod has a `mod.toml`. It is always rebuilt from `dirttown.exe.bak`.
+  - **Backups:** `data.pack.bak` and `dirttown.exe.bak`.
+  - **State:** `_ModCache\mod_manager_state.json`, `{"order": [...], "enabled": [...]}`.
+  - It never touches `version.dll` or `steam_api64.dll`. It starts the game with `dirttown.exe` directly, which still loads dtclient.
+- **The exe patch:**
+  - It rewrites a resource resolver, the loader calls into it, the W900, the catalog and the menu code.
+  - It appends a `.dtvar` section; the section count and `SizeOfImage` grow.
+  - The import directory is unchanged, so dtclient's IAT hooks still apply.
+  - It picks addresses by exe size, for three known builds (November 31878144 bytes, December 32127488, December second update). It refuses others.
+- **The shim's signatures on a patched exe** (November build, `patch_exe` with no mods): cap, hide_server, offscreen, frame interval and the window-loop call each match once, at the same addresses as on the plain exe.
+  - A server on a manager-built `data.pack` and `dirttown.exe` (one mod) applied every patch and hosted Flower Hill.
+- **Determinism:** building twice from the same mods gave byte-identical `data.pack` and `dirttown.exe`. That is why comparing `data.pack` fingerprints works across players.
+- **The game's own check:** joining a host whose `data.pack` differs fails in the game with "COULD NOT JOIN: your game data differs from the host's". The connection opens and closes at once (`1000 Application closed connection` on the server).
+- **A join with the same mods on both sides works** (2026-12-06):
+  - The client ran the manager-built `data.pack` and `dirttown.exe`, byte-identical to the server's.
+  - dtclient loaded in the patched exe, and the browser showed **same**.
+  - JOIN connected, and the player was in Flower Hill on the server (`players` listed them, `connected`).
+- **Open:** the December builds' profiles, and vehicle mods with `[[catalog]]` rows, which patch more of the exe.

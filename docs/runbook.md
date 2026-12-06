@@ -181,6 +181,21 @@ Unraid has no `docker compose` unless the Compose Manager plugin is installed, s
 
 Saves and the game's logs are under `/opt/dtserver/game/serverdata/Dirt Town/`. Back that folder up.
 
+## Running a modded server
+
+The server runs whatever is in its game folder, so a modded server is the files the Dirt Town Mod Manager builds.
+
+1. On Windows, apply the mods with the manager in a copy of the game, or in the Steam install. Use **Apply Configuration Only** or **Apply & Launch**. The manager writes `data.pack`. If any enabled mod has a `mod.toml`, it also writes a patched `dirttown.exe`, which carries a `.dtvar` section.
+2. Copy into the server's game folder:
+   - `data.pack`
+   - `dirttown.exe`
+   - `_ModCache\mod_manager_state.json` (only this file from `_ModCache`; the rest is the manager's working copy)
+   The state file lets the server name its mods to players. Without it, the browser still compares `data.pack` and says **different**, but cannot say which mods to change.
+3. Restart the server. The log should show `info: Mod Manager state: N mod(s) enabled: ...` and `info: data.pack fingerprint ...`, and `patches` should show every patch applied.
+4. Players enable the same mods in the same order, with the same mod versions and settings, then **Apply & Launch**. The manager builds byte-identical files from the same inputs. In the browser the server shows **same**.
+
+To go back to the plain game, apply with no mods enabled (the manager restores `data.pack.bak` and `dirttown.exe.bak`), copy those files over, and delete the server's state file or copy the new one.
+
 ## Refreshing signatures after a game update
 
 On start-up, `dtctl patches` (or the log) lists any patch whose signature no longer matches, together with the build. The core (fake Steam, GNS, console, side channel) keeps working.
