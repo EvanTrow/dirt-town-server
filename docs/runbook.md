@@ -66,8 +66,9 @@ This is also the plan's phase 2 interop test. It checks whether Steam's `Connect
 2. Start the copy's `dirttown.exe`. `dtserver.log` should print the server ID, `gns: loaded` and `console: listening`.
 3. Host by hand in the server's window, through the game's menus, and note every click (see "Recording the autohost script" below). The log should print `net: hosting.`
 4. Copy `build\version.dll` into the **Steam install's** game folder and start the game from Steam.
-   - Either launch it with `+connect <server id>`, or paste the ID into the game's Join box.
-   - `dtclient.log` should show `dialing dtserver`, then `connected to the server`. The server's `players` command should list the player with their persona name.
+   - Press F7 in the main menu, add the server's address (`127.0.0.1:<game port>`) and press JOIN. Or launch the game with `+connect <server id>`, or paste the ID into the game's Join box.
+   - The browser's **Mods** column should say **same**: both sides read the same `data.pack`.
+   - `dtclient.log` should show `handing the game a join request` (from the browser), `dialing dtserver`, then `connected to the server`. The server's `players` command should list the player with their persona name.
 5. Play for 10 minutes and watch the game's net graph (`own_sync`, `records`).
 6. Test `say`, `kick 0`, `ban 0`, `unban <id>` and `stop 10`.
 

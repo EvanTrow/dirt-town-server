@@ -125,6 +125,7 @@ Also check that the struct layouts match between SDK 1.59 and the GNS headers (`
 - **Server browser:**
     - **Step A:** `servers.toml` plus a small external launcher that queries info ports and starts `steam://run/5275590//+connect <encodedId>`.
     - **Step B:** an in-game ImGui panel in the Join menu, using the functions from RE question 8, with a list, live status and a Join button. Side-channel messages show as toasts.
+    - **As built:** the browser is part of dtclient. It is a panel the mod draws over the game window (F7), not an ImGui window, so it needs no game code mapped and survives game updates. Its **JOIN** hands the game a Steam join request through the dispatch imports (ledger Q8). Step A's launcher is gone.
 - **Install:** drop `version.dll` and `dtclient.toml` into the game folder. Steam's "verify files" leaves extra files alone. Uninstall by deleting them.
 
 ### 5. Linux deployment
@@ -146,7 +147,6 @@ dirttown-dedicated/
   common/   aob.cpp hook.cpp steamid_codec.cpp sidechannel.cpp log.cpp
   server/   exports.def steam_fake/*.cpp net_gns.cpp patches/*.cpp console.cpp autosave.cpp query.cpp config.cpp
   client/   version_proxy.cpp iat_hooks.cpp connect_redirect.cpp ui_imgui.cpp
-  launcher/ browser (Step A)
   spike/    gns_server.cpp steam_client.cpp
   deploy/   linux/run.sh  dtserver.service  Dockerfile
   docs/     re-ledger.md  runbook.md

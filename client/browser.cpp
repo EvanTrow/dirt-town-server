@@ -654,14 +654,32 @@ void Action(int id) {
 // ---- show / hide ----
 bool Visible() { return g_wnd && IsWindowVisible(g_wnd); }
 
+// Moves the keyboard focus between the game's window and the browser's. The two windows belong
+// to different threads, and during play the game holds mouse capture and clips the cursor, so
+// the first click on the browser went to the game. Sharing the game thread's input state for
+// the switch lets this thread take the focus and release the capture.
+void FocusWindow(HWND target, bool releaseMouse) {
+    HWND game = GameWindow();
+    DWORD me = GetCurrentThreadId();
+    DWORD gameTid = game ? GetWindowThreadProcessId(game, nullptr) : 0;
+    bool attached = gameTid && gameTid != me && AttachThreadInput(me, gameTid, TRUE);
+    if (releaseMouse) {
+        ReleaseCapture();
+        ClipCursor(nullptr);
+    }
+    SetForegroundWindow(target);
+    SetActiveWindow(target);
+    SetFocus(target);
+    if (attached) AttachThreadInput(me, gameTid, FALSE);
+}
+
 void ShowBrowser() {
     HWND game = GameWindow();
     if (game && GetWindow(g_wnd, GW_OWNER) != game) SetWindowLongPtrW(g_wnd, GWLP_HWNDPARENT, LONG_PTR(game));
     Position();
     ShowWindow(g_wnd, SW_SHOW);
     SetWindowPos(g_wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    SetForegroundWindow(g_wnd);
-    SetFocus(g_wnd);
+    FocusWindow(g_wnd, true);
     StartHash();
     StartRefresh();
     SetTimer(g_wnd, kTimerRefresh, 10000, nullptr);
@@ -672,7 +690,7 @@ void HideBrowser() {
     if (!Visible()) return;
     KillTimer(g_wnd, kTimerRefresh);
     ShowWindow(g_wnd, SW_HIDE);
-    if (HWND game = GameWindow()) SetForegroundWindow(game);
+    if (HWND game = GameWindow()) FocusWindow(game, false);
 }
 
 void Toggle() {

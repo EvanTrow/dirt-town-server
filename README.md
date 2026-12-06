@@ -2,7 +2,7 @@
 
 An always-on Dirt Town server. No player has to host, so the session doesn't end when someone quits.
 
-The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and connect by server ID or through the server browser (**dtbrowser**). Links between players still use Steam.
+The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and join from the server browser the mod draws in the game (**F7**), or by server ID. Links between players still use Steam.
 
 - The plan is in [PLAN.md](PLAN.md).
 - The review of that plan, and what changed because of it, is in [docs/plan-review.md](docs/plan-review.md).
@@ -19,15 +19,14 @@ The server is the real game, running as host with a replacement `steam_api64.dll
 | Admin console (stdin + loopback TCP): status, players, kick, ban, unban, say, motd, cap, hide, patches, json, stop, kill | Done. Tested without players. |
 | Info responder (UDP, padded queries, rate-limited) | Done and tested. |
 | GNS networking: listen by IP, ban filter, identity mapping, kicks, side channel | Tested with `dt_spike`: real Steam's `ConnectByIPAddress` → the shim on GNS 1.6.1. It connected, used three lanes, echoed a 60 KB message, sent the Welcome, and saw the player's SteamID. Needs the GNS patch in `deploy/vcpkg/ports`. SteamID bans can be spoofed (plan review, finding 6). |
-| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Done. A player joined the Docker server over the LAN from the browser's **Join**. It loads and stays off in a server install. |
+| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Done. A player joined the Docker server over the LAN, and a local server from the in-game browser's **JOIN**. It loads and stays off in a server install. |
 | Docker image (Wine 11 + vkd3d-proton + DXVK dxgi + Xvfb, NVIDIA or AMD/Intel GPU) | Runs on an Intel Arc A770 (Unraid 7.3, Mesa 25). The game reaches the main menu and its GPU ground probes match the CPU. The console, the LAN browser query and `docker stop` (12 s, exit 0) work. NVIDIA is untested. It hosts on its own after a restart, and a LAN player has joined. |
-| Server browser: list, query, Join (`steam://run … +connect`), Copy ID for the Join box | Done. `--id` tested. |
+| In-game server browser (F7): list, query, mods check, JOIN, Copy ID | Done (ledger Q8). Opened, added a server, saw the mods match and joined it from the main menu, on Windows. Not tried under Proton or on Steam Deck. |
 | Host a site from start-up (`[host]`) | Done (ledger Q4). The shim fills in the window loop's own site, save and host arguments, so the game opens the site and hosts it with no menus. `[autohost]` (recorded menu clicks) stays for a server with no `[host]` site. |
 | Headless: no screen, no GPU (`[render]`) | Done (ledger Q10). The game's own offscreen mode, its draw calls turned off, 30 frames a second. Mesa's llvmpipe runs the simulation of Flower Hill on about 4 CPU cores and 5 GB of memory, holding 60 ticks a second. Valley, a much bigger site, manages only about 9 ticks a second on the CPU, so big sites need a GPU. A full session with players on llvmpipe has not been played yet. |
 | Web manager (`deploy/manager/`, Docker's default) | Runs and restarts the server; picks the hosted site and save; edits every `dtserver.toml` setting and the game's own settings; saves (download, upload, restore backups); players, bans, console, logs. |
 | Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
 | Saves | The game saves the hosted site every 5 minutes and as it closes (ledger Q5). `[host] save` picks the save it opens. A console `save` on demand waits on RE. |
-| In-game ImGui browser | Waiting on RE (ledger Q8). |
 
 ## Build
 
@@ -40,8 +39,7 @@ Needs Visual Studio 2022 or later with the C++ x64 tools, plus CMake and Ninja o
 Outputs in `build\`:
 
 - `steam_api64.dll`: the server shim
-- `version.dll`: the client mod
-- `dtbrowser.exe`: the server browser
+- `version.dll`: the client mod, with the in-game server browser
 - `dt_tests.exe`: unit tests, also run by the script
 
 ## Install
@@ -56,11 +54,16 @@ On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux
 
 **Players.** Copy `build\version.dll`, and optionally `dtclient.toml`, into the game folder (Steam → Dirt Town → Manage → Browse local files). To uninstall, delete them. Steam's "verify files" leaves them alone. On Steam Deck or Proton, add the launch option `WINEDLLOVERRIDES="version=n,b" %command%`.
 
-**Joining:**
+**Joining.** Press **F7** in the game to open the server browser. It draws over the game window, in windowed and borderless play.
 
-- Run `dtbrowser.exe` and pick **Join**.
-- Or **Copy ID** in the browser and paste it into the game's Join box.
-- Or launch the game with `+connect <server id>`. `dtbrowser.exe --id host:port` prints the ID.
+- **Add** a server by its address (`host:port`, the game port) or its server ID. The list is saved in `%APPDATA%\Dirt Town\dtservers.toml`, which game updates and mod managers leave alone. A list from the old `dtbrowser.exe` (`servers.toml`) has the same format: copy it there under the new name.
+- Each server shows its name, site, players, ping and whether its game data matches yours (**Mods**).
+- **JOIN** (or a double-click) works from the main menu. The mod hands the game the same "join game" request Steam sends when you accept a friend's invite, so the game joins through its own menu path. From inside a site the game refuses it, and the browser says so.
+- **Copy ID** puts the server ID on the clipboard for the game's own Join box, or for friends.
+- `dtclient.toml`'s `[browser]` section changes the key (`key = "F8"`, say), the size, or turns the browser off.
+- Or launch the game with `+connect <server id>`. The server's console (`status`) and the web manager show its ID.
+
+**Mods and the Dirt Town Mod Manager.** The game refuses a join when the player's game data differs from the host's, so every player needs the same mods as the server. Mod managers such as the [Dirt Town Mod Manager](https://www.nexusmods.com/dirttown/mods/54) merge mods into `data.pack` (and patch `dirttown.exe` for vehicle mods). The server reports a fingerprint of its `data.pack`, and the browser compares it with the player's: **same**, or **different** in red, with a warning before JOIN. To run a modded server, apply the mods with the manager in a Windows copy of the game, then copy its `data.pack` (and `dirttown.exe`, if the manager changed it) into the server's game folder. The shim's patches find their code by signature, so check `patches` in the console after copying a patched `dirttown.exe`. dtclient changes no game files and hooks only the exe's Steam imports, so the manager's changes to `data.pack` and `dirttown.exe` don't get in its way. It has not been tried with the manager installed yet.
 
 ## Docker
 

@@ -108,9 +108,18 @@ Leads: `--load-save` and `restart: relaunching %s` in `main` (`0x141ad3c26`, `0x
 - **Patch:** write `cap - 1` into the byte at signature + 16. The signature is `48 8D 84 24 ?? ?? 00 00 48 89 44 24 ?? 41 83 F8 03 0F 8F ?? ?? ?? ??` (1 match). It was applied and verified in the smoke test.
 - **Ceiling:** the link mask is 8 bits (`linked 0x%02x`). Per-player arrays sized 4 have not been ruled out, so caps above 4 are experimental.
 
-## Q8 Client UI (ImGui): open
+## Q8 Client UI and the join call: the join is answered; ImGui is not needed
 
-The plan's REA `match_native_functions` approach stands. It is not needed for joining, because the Join box takes a server ID (Q3).
+**Join from the mod.** The game handles Steam's "join game" request, so the mod can start a join without calling game code.
+
+- **Callback dispatch:** `0x1411bf200` runs `SteamAPI_ManualDispatch_RunFrame`, then loops over `SteamAPI_ManualDispatch_GetNextCallback` / `FreeLastCallback`. Both are imported from `steam_api64.dll`.
+- **Callback 337** (`GameRichPresenceJoinRequested_t`, 264 bytes: a SteamID, then `m_rgchConnect[256]`): if the size is at least `0x108`, it copies the string at `+8`, skipping a leading `+connect `, into a global `std::string` at `0x141ae3720` and logs `steam: a friend asked to join %s`. Callback 333 (`GameLobbyJoinRequested_t`) stores a lobby ID at `0x1424edc40` the same way.
+- **Taken by** `0x1411ba960`, which moves that string out. It has three callers:
+  - The window loop `0x1407a5060`: the main menu loops (`0x1407a7058`) while the session's connect string (`+0x918`) and lobby ID (`+0x998`) are empty, calling the menu frame and then `0x1411ba960`. A pending request becomes the connect string, the menu ends, and session start (`0x140b352a0`) parses and dials it as for `+connect`.
+  - The play frame `0x140790490` and the editor frame `0x140804e10` take it too and refuse it: `net: a join request during play is not supported yet` and `net: a join request in the editor is not supported yet`.
+- **dtclient** hooks the two dispatch imports. When the player picks JOIN, the next `GetNextCallback` returns a callback 337 that the mod built, with `+connect <server id>`, and the matching `FreeLastCallback` is not passed to Steam. **Seen (2026-12-06):** at the main menu the game took it and dialed the server 5.4 s later, then joined and loaded the site.
+
+**UI.** The browser is a Win32 panel the mod draws over the game window, owned by it, so the game's statically linked ImGui 1.92.9 (strings `Debug##Default`, `/imgui.ini`) needs no mapping. That keeps the mod free of code signatures, which matters because mod managers patch `dirttown.exe`. F7 is unused by the game (its debug dump is F8; the default bindings use no function keys).
 
 ## Q9 Steam calls on the host path: observed in the smoke test
 

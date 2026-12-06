@@ -88,7 +88,7 @@ With the patched DLL, everything worked over loopback:
 | `players` shows game names | Reading names needs wire RE. | The client mod sends its Steam persona name in its side-channel hello. Players without the mod show as "(no dtclient)". |
 | Toasts in an ImGui panel | Needs ImGui RE (Q8). | A click-through topmost overlay window. It works in windowed and borderless play; exclusive fullscreen may hide it. |
 | Info responder | A small UDP request answered with JSON is an amplification vector. | Requests must be padded to 256 bytes, responses are capped at 1000 bytes, and each address is rate-limited. |
-| In-game join | The ImGui server panel (step B) needs RE. | The game's own Join box already accepts a server ID (finding 3). The browser has **Copy ID** next to **Join**. `steam://run` passes `+connect` only when the game isn't already running. |
+| In-game join | The ImGui server panel (step B) needs RE. | The game's own Join box already accepts a server ID (finding 3). Later the browser moved into dtclient as a panel over the game window (F7), not an ImGui window, so no ImGui functions need mapping. Its **JOIN** hands the game the Steam join request it already accepts at the main menu (ledger Q8), and the separate `dtbrowser.exe` was removed. |
 | Server saves in `%APPDATA%` | A server on a machine that also runs the game shares its data home. This happened during testing: the test server wrote over the running game's `dirttown.log`, which was backed up and restored. | The shim redirects the exe's `SHGetFolderPathW(CSIDL_APPDATA)` to `serverdata\` next to the exe. Saves, settings and logs stay with the server. |
 | version.dll proxy forwards 3 functions | Other DLLs in the process (drivers, the overlay) resolve `version.dll` from the game folder too. | All 16 documented exports are forwarded. |
 | MinHook, tomlplusplus, vcpkg | No CMake, clang-cl or vcpkg on the build machine. The patches are plain byte patches and IAT swaps. | No third-party code. A small TOML reader, MSVC with CMake + Ninja. |
@@ -100,7 +100,7 @@ With the patched DLL, everything worked over loopback:
 - **Q2** Does the host ever dial a joiner? The shim fails such a dial asynchronously, the way an unreachable peer would. Watch the log for `the game dialed`.
 - **Q5** The save routine, needed for autosave, a clean stop and resuming after a restart.
 - **Q6** Hiding the server's own figure. Answered and patched (`hide_server`). A joining player confirmed that the figure and name tag are gone.
-- **Q8** The ImGui functions and the join call, needed for the in-game browser.
+- **Q8** The join call: answered (a Steam join request at the main menu). The ImGui functions are no longer needed: the in-game browser is the mod's own panel.
 - **In-game join.** The transport works (finding 6). Next is the real game, with the mod, joining the real server (runbook step 1).
 - **GPU in Docker.** `deploy/docker` runs the game to its main menu on an Intel Arc A770 under Unraid. That needed two Mesa settings for presenting on Xvfb (README, "Docker").
   - **Not yet tested:** NVIDIA, and a session with players. Frame time and GPU load while hosting are unknown.
