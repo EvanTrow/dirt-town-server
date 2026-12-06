@@ -29,12 +29,12 @@ The web manager's Overview page, with the server's state, performance and player
 
 On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux/` (runbook).
 
-**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts.
+**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/EvanTrow/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example` and `INSTALL.txt`, which has these steps.
 
 1. Quit Dirt Town.
 2. In Steam, right-click Dirt Town, then choose **Manage → Browse local files**. This opens the game folder (the one with `dirttown.exe`).
-3. Copy `build\version.dll` into that folder. If Windows asks, replace the old copy.
-4. Optional: copy `deploy\dtclient.toml.example` there as `dtclient.toml` to change the browser's key or size, or to turn off the toasts.
+3. Copy `version.dll` from the zip into that folder. If you built it yourself, it is `build\version.dll`. If Windows asks, replace the old copy.
+4. Optional: copy `dtclient.toml.example` (in the zip, or `deploy\` in this repo) there as `dtclient.toml` to change the browser's key or size, or to turn off the toasts.
 5. Start the game from Steam, then press **F7** at the main menu.
 
 `dtclient.log` in the game folder shows that the mod loaded. To update, copy the new `version.dll` over the old one. To uninstall, delete `version.dll` (and `dtclient.toml`). Steam's "verify files" and game updates leave the file alone, but a reinstall of the game deletes it: copy it again. On Steam Deck or Proton, add the launch option `WINEDLLOVERRIDES="version=n,b" %command%`.
