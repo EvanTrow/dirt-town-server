@@ -14,9 +14,7 @@
 #include <thread>
 #include <vector>
 
-#include "../common/filehash.h"
 #include "../common/log.h"
-#include "../common/modstate.h"
 #include "serverlist.h"
 #include "toast.h"
 
@@ -27,7 +25,6 @@ namespace {
 // ---- messages, ids, palette ----
 constexpr UINT WM_DT_REFRESHED = WM_APP + 10;
 constexpr UINT WM_DT_ADDED = WM_APP + 11;
-constexpr UINT WM_DT_HASHED = WM_APP + 12;
 constexpr UINT WM_DT_TOGGLE = WM_APP + 13;
 constexpr UINT_PTR kTimerPoll = 1;    // key hook, join watch, position: every 50 ms
 constexpr UINT_PTR kTimerRefresh = 2; // while open: every 10 s
@@ -70,13 +67,9 @@ std::atomic<DWORD> g_threadId{0};
 HWND g_wnd = nullptr, g_edit = nullptr;
 WNDPROC g_editProc = nullptr;
 
-std::mutex g_mu;                   // guards g_list and g_myData
+std::mutex g_mu;                   // guards g_list
 std::vector<ServerEntry> g_list;
-std::string g_myData;              // our data.pack fingerprint; empty until hashed
-std::optional<std::vector<std::string>> g_myMods;  // our Mod Manager mods; nullopt: no manager here
-bool g_hashFailed = false;
 std::atomic<bool> g_refreshing{false};
-std::atomic<bool> g_hashStarted{false};
 
 std::atomic<bool> g_joinHook{false};
 std::atomic<std::uint64_t> g_pendingJoin{0};
@@ -89,8 +82,6 @@ std::atomic<int> g_connected{0};
 int g_sel = -1, g_scroll = 0, g_hover = kNone;
 std::string g_msg;
 MsgKind g_msgKind = MsgKind::Info;
-std::uint64_t g_confirmId = 0;  // JOIN pressed once on a server whose data differs
-ULONGLONG g_confirmUntil = 0;
 std::string g_watchName;
 double g_scale = 1.0;
 bool g_keyDown = false;
@@ -175,83 +166,7 @@ std::string DisplayName(const ServerEntry& s) {
     return s.address;
 }
 
-enum class Mods { Unknown, Checking, Same, Different };
-
-Mods CompareMods(const ServerEntry& s, const std::string& mine, bool hashFailed) {
-    if (!s.answered || s.data.empty() || hashFailed) return Mods::Unknown;
-    if (mine.empty()) return Mods::Checking;
-    return s.data == mine ? Mods::Same : Mods::Different;
-}
-
-std::string NameList(const std::vector<std::string>& names, std::size_t more = 0) {
-    constexpr std::size_t kShow = 4;
-    std::string o;
-    for (std::size_t i = 0; i < names.size() && i < kShow; ++i) o += (i ? ", " : "") + names[i];
-    more += names.size() > kShow ? names.size() - kShow : 0;
-    if (more) o += " and " + std::to_string(more) + " more";
-    return o;
-}
-
-// What to change, for a server whose game data differs from ours. Names the Dirt Town Mod
-// Manager mods to turn on or off when the server reports its list.
-std::string ModsAdvice(const ServerEntry& s, const std::optional<std::vector<std::string>>& myMods) {
-    const char* generic =
-        "This server runs different game data: its mods differ from yours, and the game refuses a join when the "
-        "data differs. Enable the same mods as the server (in the Dirt Town Mod Manager, for example).";
-    if (s.modCount < 0) return generic;
-    std::vector<std::string> mine = myMods ? *myMods : std::vector<std::string>{};
-    if (s.modCount == 0)
-        return mine.empty() ? "This server runs the unmodded game, but your game data differs. Restore the vanilla "
-                              "game (no mods, Apply in the Dirt Town Mod Manager), or verify the files in Steam."
-                            : "This server runs the unmodded game. Turn off your mods (" + NameList(mine) +
-                                  ") in the Dirt Town Mod Manager, then Apply & Launch.";
-    auto has = [](const std::vector<std::string>& v, const std::string& n) {
-        return std::find(v.begin(), v.end(), n) != v.end();
-    };
-    bool partial = s.mods.size() < std::size_t(s.modCount);
-    std::vector<std::string> turnOn, turnOff;
-    for (auto& m : s.mods)
-        if (!has(mine, m)) turnOn.push_back(m);
-    if (!partial)
-        for (auto& m : mine)
-            if (!has(s.mods, m)) turnOff.push_back(m);
-    std::size_t unseen = partial ? std::size_t(s.modCount) - s.mods.size() : 0;
-    if (!turnOn.empty() || !turnOff.empty()) {
-        std::string o = "This server runs other mods.";
-        if (!turnOn.empty()) o += " Turn on: " + NameList(turnOn, unseen) + ".";
-        else if (unseen) o += " It runs " + std::to_string(s.modCount) + " mods; not all fit in its answer.";
-        if (!turnOff.empty()) o += " Turn off: " + NameList(turnOff) + ".";
-        return o + " Then Apply & Launch in the Dirt Town Mod Manager.";
-    }
-    if (!partial && mine != s.mods)
-        return "Same mods as this server, in another order. Put them in this order in the Dirt Town Mod "
-               "Manager, then Apply & Launch: " + NameList(s.mods) + ".";
-    return "Same mods as this server, but the game data still differs: a mod's version or settings differ, or the "
-           "Mod Manager has not applied your last change. Match them, then Apply & Launch.";
-}
-
 // ---- background work ----
-void StartHash() {
-    if (g_hashStarted.exchange(true)) return;
-    std::thread([] {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        ULONGLONG t0 = GetTickCount64();
-        auto mods = ReadEnabledMods(g_cfg.gameDir);
-        auto h = HashFile(g_cfg.dataPack);
-        {
-            std::lock_guard lk(g_mu);
-            g_myMods = mods;
-            if (h) g_myData = HashHex(*h);
-            else g_hashFailed = true;
-        }
-        if (mods) DT_INFO("browser: Mod Manager state: %zu mod(s) enabled%s%s", mods->size(), mods->empty() ? "" : ": ",
-                          JoinMods(*mods, 4096).c_str());
-        if (h) DT_INFO("browser: data.pack fingerprint %s (%llu ms)", HashHex(*h).c_str(), GetTickCount64() - t0);
-        else DT_WARN("browser: cannot read %s; mods are not compared", g_cfg.dataPack.c_str());
-        if (g_wnd) PostMessageW(g_wnd, WM_DT_HASHED, 0, 0);
-    }).detach();
-}
-
 void StartRefresh() {
     if (g_refreshing.exchange(true)) return;
     std::vector<ServerEntry> work;
@@ -350,20 +265,7 @@ void DoJoin() {
                       "in the game's JOIN box.",
                       MsgKind::Warn);
     std::uint64_t id = EncodeId(IdKind::Server, *s->ep);
-    Mods mods;
-    std::string advice;
-    {
-        std::lock_guard lk(g_mu);
-        mods = CompareMods(*s, g_myData, g_hashFailed);
-        if (mods == Mods::Different) advice = ModsAdvice(*s, g_myMods);
-    }
     ULONGLONG now = GetTickCount64();
-    if (mods == Mods::Different && !(g_confirmId == id && now < g_confirmUntil)) {
-        g_confirmId = id;
-        g_confirmUntil = now + 8000;
-        return SetMsg(advice + " Press JOIN again to try anyway.", MsgKind::Warn);
-    }
-    g_confirmId = 0;
     g_watchName = DisplayName(*s);
     g_takenAt = 0;
     g_watchId = id;
@@ -402,6 +304,7 @@ void DoAdd() {
 }
 
 void OnAdded(AddResult* r) {
+    if (!r) return;
     std::unique_ptr<AddResult> res(r);
     if (!res->ep) return SetMsg("Cannot find " + res->address + ". Use host:port, for example 203.0.113.10:27015.", MsgKind::Bad);
     // A pasted server ID is stored as the address inside it.
@@ -540,15 +443,9 @@ void Button(HDC dc, int id, RECT r, const char* label, bool primary, bool enable
 void Paint(HDC dc, const RECT& rc) {
     g_hits.clear();
     std::vector<ServerEntry> list;
-    std::string mine;
-    std::optional<std::vector<std::string>> myMods;
-    bool hashFailed;
     {
         std::lock_guard lk(g_mu);
         list = g_list;
-        mine = g_myData;
-        myMods = g_myMods;
-        hashFailed = g_hashFailed;
     }
     if (g_sel >= int(list.size())) g_sel = int(list.size()) - 1;
     SetBkMode(dc, TRANSPARENT);
@@ -576,11 +473,10 @@ void Paint(HDC dc, const RECT& rc) {
         int x, w;
         UINT align;
     };
-    const Col cols[] = {{"SERVER", kPad + 34, 330, DT_LEFT},
-                        {"SITE", 410, 170, DT_LEFT},
-                        {"PLAYERS", 586, 80, DT_RIGHT},
-                        {"PING", 676, 70, DT_RIGHT},
-                        {"MODS", 762, kW - kPad - 762, DT_LEFT}};
+    const Col cols[] = {{"SERVER", kPad + 34, 360, DT_LEFT},
+                        {"SITE", 440, 210, DT_LEFT},
+                        {"PLAYERS", 660, 90, DT_RIGHT},
+                        {"PING", 760, kW - kPad - 760, DT_RIGHT}};
     for (auto& c : cols) Text(dc, c.name, R(c.x, 74, c.w, 24), g_fonts.caption, kMuted, c.align);
 
     // Rows.
@@ -614,21 +510,12 @@ void Paint(HDC dc, const RECT& rc) {
         std::string second = s.address + "  \xC2\xB7  " + s.status;  // U+00B7
         Text(dc, second, R(kPad + 34, y + 26, 360, 20), g_fonts.body, kMuted);
         if (s.answered) {
-            Text(dc, s.site, R(410, y + 4, 170, 26), g_fonts.body, kText);
-            Text(dc, std::to_string(s.players) + " / " + std::to_string(s.cap), R(586, y + 4, 80, 26), g_fonts.body,
+            Text(dc, s.site, R(440, y + 4, 210, 26), g_fonts.body, kText);
+            Text(dc, std::to_string(s.players) + " / " + std::to_string(s.cap), R(660, y + 4, 90, 26), g_fonts.body,
                  s.players >= s.cap && s.cap > 0 ? kAmber : kText, DT_RIGHT);
-            Text(dc, std::to_string(s.pingMs) + " ms", R(676, y + 4, 70, 26), g_fonts.body,
+            Text(dc, std::to_string(s.pingMs) + " ms", R(760, y + 4, kW - kPad - 760, 26), g_fonts.body,
                  s.pingMs > 150 ? kAmber : kText, DT_RIGHT);
         }
-        const char* modsText = "";
-        COLORREF modsColor = kMuted;
-        switch (CompareMods(s, mine, hashFailed)) {
-            case Mods::Same: modsText = "same"; modsColor = kGood; break;
-            case Mods::Different: modsText = "different"; modsColor = kBad; break;
-            case Mods::Checking: modsText = "checking..."; break;
-            case Mods::Unknown: modsText = s.answered ? "not reported" : ""; break;
-        }
-        Text(dc, modsText, R(762, y + 4, kW - kPad - 762, 26), g_fonts.body, modsColor);
     }
     SelectClipRgn(dc, nullptr);
     DeleteObject(clip);
@@ -661,10 +548,6 @@ void Paint(HDC dc, const RECT& rc) {
     if (msg.empty()) {
         mc = kMuted;
         msg = "Double-click a server or press JOIN. Join from the main menu; joining from inside a site does not work.";
-        if (sel && CompareMods(list[std::size_t(g_sel)], mine, hashFailed) == Mods::Different) {
-            msg = ModsAdvice(list[std::size_t(g_sel)], myMods);
-            mc = kAmber;
-        }
     }
     SelectObject(dc, g_fonts.body);
     SetTextColor(dc, mc);
@@ -734,7 +617,6 @@ void ShowBrowser() {
     ShowWindow(g_wnd, SW_SHOW);
     SetWindowPos(g_wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     FocusWindow(g_wnd, true);
-    StartHash();
     StartRefresh();
     SetTimer(g_wnd, kTimerRefresh, 10000, nullptr);
     DT_INFO("browser: opened");
@@ -930,8 +812,7 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == kAdd) DoAdd();
             return 0;
         case WM_DT_TOGGLE: Toggle(); return 0;
-        case WM_DT_REFRESHED:
-        case WM_DT_HASHED: InvalidateRect(w, nullptr, FALSE); return 0;
+        case WM_DT_REFRESHED: InvalidateRect(w, nullptr, FALSE); return 0;
         case WM_DT_ADDED: OnAdded(reinterpret_cast<AddResult*>(lp)); return 0;
         case WM_ACTIVATE:
             InvalidateRect(w, nullptr, FALSE);
@@ -941,8 +822,8 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // The per-user folder the game keeps its data in (%APPDATA%\Dirt Town\). The server list lives
-// there rather than in the game folder: mod managers rewrite and restore that folder, and it may
-// need administrator rights to write.
+// there rather than in the game folder: a game reinstall wipes that folder, and it may need
+// administrator rights to write.
 std::string UserDataDir() {
     char appdata[MAX_PATH] = {};
     if (FAILED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appdata))) return {};

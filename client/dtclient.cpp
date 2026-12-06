@@ -36,7 +36,7 @@ using namespace dt::steam;
 
 namespace {
 
-constexpr const char* kModVersion = "0.2.0";
+constexpr const char* kModVersion = "0.3.0";
 
 // ---- originals, taken from the import table ----
 using ConnectP2P_t = HSteamNetConnection (*)(void*, const SteamNetworkingIdentity*, int, int,
@@ -358,7 +358,6 @@ void Init() {
         browser.listPath = b.GetString("servers", "");
     }
     browser.toasts = g_toastsWanted;
-    browser.dataPack = dir + "data.pack";
     browser.gameDir = dir;
 
     HMODULE steam = GetModuleHandleA("steam_api64.dll");

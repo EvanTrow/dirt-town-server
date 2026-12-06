@@ -1,6 +1,6 @@
 // The in-game server browser: a panel the mod draws over the game window, opened and closed
-// with a key (F7 by default). It lists the saved servers with their name, site, players, ping
-// and whether their game data matches yours, and joins one through the game's own join path:
+// with a key (F7 by default). It lists the saved servers with their name, site, players and ping,
+// and joins one through the game's own join path:
 // the mod hands the game the Steam "join game" request it already accepts at the main menu
 // (RE ledger Q8), so no game code is patched and nothing else is launched.
 #pragma once
@@ -18,7 +18,6 @@ struct BrowserConfig {
     bool toasts = true;      // may show toasts (joining, join not started)
     std::string listPath;    // the saved server list; empty = %APPDATA%\Dirt Town\dtservers.toml
     std::string gameDir;     // the game folder, with a trailing slash (fallback for the list)
-    std::string dataPack;    // this install's data.pack, fingerprinted to compare mods
 };
 
 void BrowserStart(const BrowserConfig& cfg);

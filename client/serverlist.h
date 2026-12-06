@@ -19,11 +19,7 @@ struct ServerEntry {
     int infoPort = 0;     // 0 = game port + 1
     // live, from the last query
     std::optional<Endpoint> ep;
-    std::string name, site, data;  // data: the server's data.pack fingerprint, empty if it sends none
-    // The Dirt Town Mod Manager mods the server runs, when it reports them (modCount >= 0).
-    // mods may hold fewer than modCount names when they did not all fit in the answer.
-    std::vector<std::string> mods;
-    int modCount = -1;
+    std::string name, site;
     std::string status = "not asked yet";
     bool answered = false, hosting = false;
     int players = -1, cap = -1, pingMs = -1;

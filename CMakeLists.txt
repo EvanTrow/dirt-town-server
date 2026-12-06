@@ -17,8 +17,6 @@ endif()
 
 add_library(dt_common STATIC
   common/aob.cpp
-  common/filehash.cpp
-  common/modstate.cpp
   common/log.cpp
   common/sidechannel.cpp
   common/steamid_codec.cpp

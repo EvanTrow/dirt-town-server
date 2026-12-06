@@ -67,7 +67,6 @@ This is also the plan's phase 2 interop test. It checks whether Steam's `Connect
 3. Host by hand in the server's window, through the game's menus, and note every click (see "Recording the autohost script" below). The log should print `net: hosting.`
 4. Copy `build\version.dll` into the **Steam install's** game folder and start the game from Steam.
    - Press F7 in the main menu, add the server's address (`127.0.0.1:<game port>`) and press JOIN. Or launch the game with `+connect <server id>`, or paste the ID into the game's Join box.
-   - The browser's **Mods** column should say **same**: both sides read the same `data.pack`.
    - `dtclient.log` should show `handing the game a join request` (from the browser), `dialing dtserver`, then `connected to the server`. The server's `players` command should list the player with their persona name.
 5. Play for 10 minutes and watch the game's net graph (`own_sync`, `records`).
 6. Test `say`, `kick 0`, `ban 0`, `unban <id>` and `stop 10`.
@@ -180,21 +179,6 @@ Unraid has no `docker compose` unless the Compose Manager plugin is installed, s
 5. **After every game update:** copy the new files, set `build_id`, then check that `dtctl patches` shows `player_cap applied`.
 
 Saves and the game's logs are under `/opt/dtserver/game/serverdata/Dirt Town/`. Back that folder up.
-
-## Running a modded server
-
-The server runs whatever is in its game folder, so a modded server is the files the Dirt Town Mod Manager builds.
-
-1. On Windows, apply the mods with the manager in a copy of the game, or in the Steam install. Use **Apply Configuration Only** or **Apply & Launch**. The manager writes `data.pack`. If any enabled mod has a `mod.toml`, it also writes a patched `dirttown.exe`, which carries a `.dtvar` section.
-2. Copy into the server's game folder:
-   - `data.pack`
-   - `dirttown.exe`
-   - `_ModCache\mod_manager_state.json` (only this file from `_ModCache`; the rest is the manager's working copy)
-   The state file lets the server name its mods to players. Without it, the browser still compares `data.pack` and says **different**, but cannot say which mods to change.
-3. Restart the server. The log should show `info: Mod Manager state: N mod(s) enabled: ...` and `info: data.pack fingerprint ...`, and `patches` should show every patch applied.
-4. Players enable the same mods in the same order, with the same mod versions and settings, then **Apply & Launch**. The manager builds byte-identical files from the same inputs. In the browser the server shows **same**.
-
-To go back to the plain game, apply with no mods enabled (the manager restores `data.pack.bak` and `dirttown.exe.bak`), copy those files over, and delete the server's state file or copy the new one.
 
 ## Refreshing signatures after a game update
 

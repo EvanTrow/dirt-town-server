@@ -7,8 +7,6 @@
 
 #include "../client/serverlist.h"
 #include "../common/aob.h"
-#include "../common/filehash.h"
-#include "../common/modstate.h"
 #include "../common/sidechannel.h"
 #include "../common/steamid_codec.h"
 #include "../common/toml_lite.h"
@@ -108,75 +106,13 @@ static void TestAob() {
     CHECK(hits.size() == 2 && hits[0] == buf + 1 && hits[1] == buf + 7);
 }
 
-static void TestFileHash() {
-    // A file hashed in 1 MB reads equals the same bytes hashed at once, odd sizes included.
-    std::vector<unsigned char> bytes((1 << 20) * 2 + 13);
-    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(i * 131 + (i >> 9));
-    char tmp[MAX_PATH], path[MAX_PATH];
-    GetTempPathA(MAX_PATH, tmp);
-    GetTempFileNameA(tmp, "dth", 0, path);
-    if (std::FILE* f = std::fopen(path, "wb")) {
-        std::fwrite(bytes.data(), 1, bytes.size(), f);
-        std::fclose(f);
-    }
-    auto h = dt::HashFile(path);
-    CHECK(h && *h == dt::HashBytes(bytes.data(), bytes.size()));
-    bytes[bytes.size() / 2] ^= 1;  // one bit differs
-    CHECK(h && *h != dt::HashBytes(bytes.data(), bytes.size()));
-    CHECK(dt::HashBytes("ab", 2) != dt::HashBytes("ab\0", 3));  // the length counts
-    CHECK(dt::HashHex(0x1234).size() == 16 && dt::HashHex(0x1234) == "0000000000001234");
-    DeleteFileA(path);
-    CHECK(!dt::HashFile(path));
-}
-
-static void TestModState() {
-    // As the Dirt Town Mod Manager writes it (json.dump, indent=2, ASCII only).
-    std::string state = R"({
-  "order": [
-    "enabled",
-    "Big Tires",
-    "W900 \u00c9dition"
-  ],
-  "enabled": [
-    "Big Tires",
-    "W900 \u00c9dition",
-    "Emoji \ud83d\ude9c"
-  ]
-})";
-    auto mods = dt::ParseEnabledMods(state);
-    CHECK(mods.has_value());
-    CHECK(mods && mods->size() == 3);
-    CHECK(mods && (*mods)[0] == "Big Tires");
-    CHECK(mods && (*mods)[1] == "W900 \xC3\x89" "dition");
-    CHECK(mods && (*mods)[2] == "Emoji \xF0\x9F\x9A\x9C");
-    auto none = dt::ParseEnabledMods(R"({"order": [], "enabled": []})");
-    CHECK(none && none->empty());
-    CHECK(!dt::ParseEnabledMods(R"({"order": ["a"]})"));      // no list
-    CHECK(!dt::ParseEnabledMods(R"({"enabled": ["a", 3]})"));  // not names
-    CHECK(!dt::ParseEnabledMods("not json"));
-    CHECK(dt::ParseEnabledMods(R"({"x": {"y": [1, true, null, -2.5e3]}, "enabled": ["a"]})")->size() == 1);
-
-    std::vector<std::string> list{"alpha", "beta", "gamma"};
-    std::size_t fit = 0;
-    CHECK(dt::JoinMods(list, 100, &fit) == "alpha|beta|gamma" && fit == 3);
-    CHECK(dt::JoinMods(list, 12, &fit) == "alpha|beta" && fit == 2);  // whole names only
-    CHECK(dt::JoinMods(list, 3, &fit).empty() && fit == 0);
-    CHECK(dt::SplitMods("alpha|beta|gamma") == list);
-    CHECK(dt::SplitMods("").empty());
-    CHECK(dt::ModStatePath(R"(C:\game\)") == R"(C:\game\_ModCache\mod_manager_state.json)");
-}
-
 static void TestServerList() {
     using namespace dt::client;
-    std::string json = R"({"name":"Dirt \"Town\" 1","site":"flower_hill","players":2,"cap":4,"hosting":true,"data":"00ff"})";
+    std::string json = R"({"name":"Dirt \"Town\" 1","site":"flower_hill","players":2,"cap":4,"hosting":true})";
     CHECK(JsonField(json, "name") == "Dirt \"Town\" 1");
     CHECK(JsonField(json, "players") == "2");
     CHECK(JsonField(json, "hosting") == "true");
-    CHECK(JsonField(json, "data") == "00ff");
     CHECK(JsonField(json, "missing").empty());
-    std::string withMods = R"({"data":"00ff","mods":"Big Tires|W900","modcount":2})";
-    CHECK(dt::SplitMods(JsonField(withMods, "mods")) == (std::vector<std::string>{"Big Tires", "W900"}));
-    CHECK(JsonField(withMods, "modcount") == "2");
 
     dt::Endpoint ep{(203u << 24) | (0u << 16) | (113u << 8) | 10u, 27015};
     CHECK(ResolveAddress("203.0.113.10:27015") == ep);
@@ -204,9 +140,7 @@ static void TestServerList() {
 }
 
 int main(int argc, char** argv) {
-    TestFileHash();
     TestServerList();
-    TestModState();
     TestCodec();
     TestSideChannel();
     TestToml();

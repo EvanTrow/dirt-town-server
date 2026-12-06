@@ -10,7 +10,7 @@
 
 namespace dt::srv {
 
-constexpr const char* kShimVersion = "0.1.0";
+constexpr const char* kShimVersion = "0.2.0";
 
 struct Config {
     // [server]

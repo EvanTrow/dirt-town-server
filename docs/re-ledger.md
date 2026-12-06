@@ -119,7 +119,7 @@ Leads: `--load-save` and `restart: relaunching %s` in `main` (`0x141ad3c26`, `0x
   - The play frame `0x140790490` and the editor frame `0x140804e10` take it too and refuse it: `net: a join request during play is not supported yet` and `net: a join request in the editor is not supported yet`.
 - **dtclient** hooks the two dispatch imports. When the player picks JOIN, the next `GetNextCallback` returns a callback 337 that the mod built, with `+connect <server id>`, and the matching `FreeLastCallback` is not passed to Steam. **Seen (2026-12-06):** at the main menu the game took it and dialed the server 5.4 s later, then joined and loaded the site.
 
-**UI.** The browser is a Win32 panel the mod draws over the game window, owned by it, so the game's statically linked ImGui 1.92.9 (strings `Debug##Default`, `/imgui.ini`) needs no mapping. That keeps the mod free of code signatures, which matters because mod managers patch `dirttown.exe`. F7 is unused by the game (its debug dump is F8; the default bindings use no function keys).
+**UI.** The browser is a Win32 panel the mod draws over the game window, owned by it, so the game's statically linked ImGui 1.92.9 (strings `Debug##Default`, `/imgui.ini`) needs no mapping. That keeps the mod free of code signatures, so a game update cannot break the browser. F7 is unused by the game (its debug dump is F8; the default bindings use no function keys).
 
 ## Q9 Steam calls on the host path: observed in the smoke test
 
@@ -176,7 +176,9 @@ The release game always opens a window and draws. A server needs neither, and dr
   - After a crash the game stays up behind an error box, so the web manager watches for it (README).
 - **Open:** whether a full session plays correctly on llvmpipe (digging and dumping with players joined) has not been checked yet.
 
-## Q11 Dirt Town Mod Manager: answered for v1.1 on the November build
+## Q11 Dirt Town Mod Manager: answered for v1.1 on the November build; support removed
+
+**Mods are not supported (2026-12-06).** The project supports only the plain game. The server no longer reports a `data.pack` fingerprint or a mod list, and the browser has no Mods column. The findings below are kept for reference.
 
 Read from the manager's v1.1 source (Nexus mod 54), 2026-12-06. The manager's GUI was never run. Its backend built the files in a scratch copy of the game, and the Steam install held them only for the join test, then got its own files back.
 
@@ -193,7 +195,7 @@ Read from the manager's v1.1 source (Nexus mod 54), 2026-12-06. The manager's GU
   - It picks addresses by exe size, for three known builds (November 31878144 bytes, December 32127488, December second update). It refuses others.
 - **The shim's signatures on a patched exe** (November build, `patch_exe` with no mods): cap, hide_server, offscreen, frame interval and the window-loop call each match once, at the same addresses as on the plain exe.
   - A server on a manager-built `data.pack` and `dirttown.exe` (one mod) applied every patch and hosted Flower Hill.
-- **Determinism:** building twice from the same mods gave byte-identical `data.pack` and `dirttown.exe`. That is why comparing `data.pack` fingerprints works across players.
+- **Determinism:** building twice from the same mods gave byte-identical `data.pack` and `dirttown.exe`, so comparing `data.pack` fingerprints worked across players.
 - **The game's own check:** joining a host whose `data.pack` differs fails in the game with "COULD NOT JOIN: your game data differs from the host's". The connection opens and closes at once (`1000 Application closed connection` on the server).
 - **A join with the same mods on both sides works** (2026-12-06):
   - The client ran the manager-built `data.pack` and `dirttown.exe`, byte-identical to the server's.

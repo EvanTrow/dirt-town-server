@@ -11,7 +11,6 @@
 #include <random>
 
 #include "../common/info_proto.h"
-#include "../common/modstate.h"
 #include "../common/toml_lite.h"
 
 namespace dt::client {
@@ -133,8 +132,7 @@ void QueryServers(std::vector<ServerEntry>& servers, int timeoutMs) {
         sv.ep = ResolveAddress(sv.address);
         sv.answered = sv.hosting = false;
         sv.status = sv.ep ? "no answer" : "address not found";
-        sv.players = sv.cap = sv.pingMs = sv.modCount = -1;
-        sv.mods.clear();
+        sv.players = sv.cap = sv.pingMs = -1;
         if (!sv.ep) continue;
         std::uint32_t nonce = rng();
         byNonce[nonce] = i;
@@ -170,11 +168,6 @@ void QueryServers(std::vector<ServerEntry>& servers, int timeoutMs) {
         sv.answered = true;
         sv.name = JsonField(json, "name");
         sv.site = JsonField(json, "site");
-        sv.data = JsonField(json, "data");
-        if (auto count = JsonField(json, "modcount"); !count.empty()) {
-            sv.modCount = std::atoi(count.c_str());
-            sv.mods = SplitMods(JsonField(json, "mods"));
-        }
         sv.players = std::atoi(JsonField(json, "players").c_str());
         sv.cap = std::atoi(JsonField(json, "cap").c_str());
         sv.hosting = JsonField(json, "hosting") == "true";

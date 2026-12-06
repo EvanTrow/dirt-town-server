@@ -11,6 +11,6 @@ enabled = true
 key = "F7"
 # Size, on top of the automatic scale for the screen's DPI and the game window's height.
 scale = 1.0
-# Where the server list is kept. Empty = %APPDATA%\Dirt Town\dtservers.toml, which mod managers
-# and game updates leave alone.
+# Where the server list is kept. Empty = %APPDATA%\Dirt Town\dtservers.toml, which game updates
+# and reinstalls leave alone.
 servers = ""
