@@ -9,6 +9,16 @@ The server is the real game, running as host with a replacement `steam_api64.dll
 - The reverse-engineering evidence is in [docs/re-ledger.md](docs/re-ledger.md).
 - Operations are in [docs/runbook.md](docs/runbook.md).
 
+## Screenshots
+
+The server browser that the client mod draws over the game (**F7**):
+
+![The in-game server browser, listing a dedicated server with its site, players and ping](docs/images/server-browser.png)
+
+The web manager's Overview page, with the server's state, performance and players:
+
+![The web manager's Overview page for a hosting server](docs/images/server-manager.png)
+
 ## Install
 
 **Server.** In a separate copy of the game folder, never the Steam install:
