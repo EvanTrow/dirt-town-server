@@ -1,0 +1,15 @@
+# Shows the server's virtual screen, to host by hand or record the [autohost] steps
+# (docs/runbook.md, "Recording the autohost script"). Add it to COMPOSE_FILE only while you
+# need it, and set DT_VNC_PASSWORD in .env. Open http://<host>:6080/vnc.html in a browser,
+# or point a VNC viewer at <host>:5900.
+#
+# VNC's password check is weak (8 characters, no encryption). Keep these ports on the LAN:
+# never forward them on the router. DT_VNC_BIND limits them to one host address.
+services:
+  dtserver:
+    environment:
+      DT_VNC: "1"
+      DT_VNC_PASSWORD: ${DT_VNC_PASSWORD:?set DT_VNC_PASSWORD in .env}
+    ports:
+      - "${DT_VNC_BIND:-0.0.0.0}:5900:5900/tcp"
+      - "${DT_VNC_BIND:-0.0.0.0}:6080:6080/tcp"

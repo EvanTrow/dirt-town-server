@@ -1,0 +1,6 @@
+# Servers for dtbrowser.exe. Copy to servers.toml next to dtbrowser.exe.
+# address is host:port of the game port; info_port defaults to port + 1.
+
+[[server]]
+name = "Example server"
+address = "203.0.113.10:27015"

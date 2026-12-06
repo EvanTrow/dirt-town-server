@@ -1,0 +1,326 @@
+// dtclient: lets an unmodified Dirt Town join a dtserver by address.
+//
+// Loaded as version.dll from the game folder. At load it rewrites a few of dirttown.exe's import
+// table entries for steam_api64.dll (the game uses Steam's flat API, so no game code is patched):
+//
+// - ConnectP2P to a dtserver ID (see common/steamid_codec.h) becomes ConnectByIPAddress to the
+//   address inside the ID, on the same Steam networking interface. Every other dial, such as
+//   the links between players, goes to Steam unchanged.
+// - For those server connections, GetConnectionInfo, received messages and status callbacks
+//   report the server's SteamID instead of a bare address, so the game sees the host it dialed.
+// - ReceiveMessagesOnConnection strips the server's side-channel frames (MOTD, say, kick
+//   reasons) and shows them as toasts.
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "../common/log.h"
+#include "../common/sidechannel.h"
+#include "../common/steam_types.h"
+#include "../common/steamid_codec.h"
+#include "../common/toml_lite.h"
+#include "toast.h"
+
+using namespace dt::steam;
+
+namespace {
+
+constexpr const char* kModVersion = "0.1.0";
+
+// ---- originals, taken from the import table ----
+using ConnectP2P_t = HSteamNetConnection (*)(void*, const SteamNetworkingIdentity*, int, int,
+                                             const SteamNetworkingConfigValue_t*);
+using ConnectByIP_t = HSteamNetConnection (*)(void*, const SteamNetworkingIPAddr*, int,
+                                              const SteamNetworkingConfigValue_t*);
+using GetConnectionInfo_t = bool (*)(void*, HSteamNetConnection, SteamNetConnectionInfo_t*);
+using Receive_t = int (*)(void*, HSteamNetConnection, SteamNetworkingMessage_t**, int);
+using Close_t = bool (*)(void*, HSteamNetConnection, int, const char*, bool);
+using SetGlobalCb_t = bool (*)(void*, FnSteamNetConnectionStatusChanged);
+using SendToConn_t = EResult (*)(void*, HSteamNetConnection, const void*, uint32, int, int64*);
+using PersonaName_t = const char* (*)(void*);
+using Friends_t = void* (*)();
+
+ConnectP2P_t o_ConnectP2P;
+ConnectByIP_t o_ConnectByIP;
+GetConnectionInfo_t o_GetConnectionInfo;
+Receive_t o_Receive;
+Close_t o_Close;
+SetGlobalCb_t o_SetGlobalCb;
+SendToConn_t o_SendToConn;
+PersonaName_t o_PersonaName;
+Friends_t o_Friends;
+
+struct ServerConn {
+    uint64 serverId = 0;
+    void* sockets = nullptr;  // the interface the game dialed on
+    bool helloSent = false;
+    std::string serverName;
+    std::string kickReason;
+};
+
+std::recursive_mutex g_mu;
+std::map<HSteamNetConnection, ServerConn> g_servers;
+FnSteamNetConnectionStatusChanged g_gameGlobalCb = nullptr;
+FnSteamNetConnectionStatusChanged g_gameConnCb = nullptr;  // from a ConnectP2P option, if any
+std::atomic<bool> g_toastsWanted{true};
+std::atomic<bool> g_toastsStarted{false};
+
+std::string ModuleDir() {
+    char buf[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    std::string s(buf, n);
+    auto slash = s.find_last_of("\\/");
+    return slash == std::string::npos ? std::string() : s.substr(0, slash + 1);
+}
+
+void EnsureToasts() {
+    if (g_toastsWanted && !g_toastsStarted.exchange(true)) dt::client::ToastStart();
+}
+
+void SendHello(HSteamNetConnection h, ServerConn& s) {
+    if (s.helloSent || !o_SendToConn) return;
+    std::string name;
+    if (o_Friends && o_PersonaName)
+        if (void* f = o_Friends()) name = o_PersonaName(f);
+    auto bytes = dt::sc::Encode({dt::sc::Type::Hello, {name, kModVersion}});
+    o_SendToConn(s.sockets, h, bytes.data(), uint32(bytes.size()), k_nSteamNetworkingSend_Reliable, nullptr);
+    s.helloSent = true;
+    DT_INFO("sent hello to the server on connection %u", h);
+}
+
+void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
+    using dt::sc::Type;
+    auto field = [&](std::size_t i) { return i < f.fields.size() ? f.fields[i] : std::string(); };
+    switch (f.type) {
+        case Type::Welcome:
+            s.serverName = field(0);
+            DT_INFO("welcome from '%s': %s", field(0).c_str(), field(1).c_str());
+            dt::client::Toast("Connected to " + field(0));
+            if (!field(1).empty()) dt::client::Toast(field(1), 12);
+            break;
+        case Type::Say:
+            DT_INFO("server says: %s", field(0).c_str());
+            dt::client::Toast((s.serverName.empty() ? std::string("Server") : s.serverName) + ": " + field(0), 10);
+            break;
+        case Type::Kick:
+            s.kickReason = field(0);
+            DT_INFO("kicked: %s", field(0).c_str());
+            dt::client::Toast("Removed from the server: " + field(0), 15);
+            break;
+        case Type::Shutdown:
+            DT_INFO("server stopping in %s s: %s", field(0).c_str(), field(1).c_str());
+            dt::client::Toast(field(1) + " (in " + field(0) + " s)", 12);
+            break;
+        default:
+            DT_WARN("unknown side-channel frame %d", int(f.type));
+    }
+}
+
+void RewriteToServer(SteamNetworkingIdentity& ident, uint64 serverId) {
+    if (ident.GetSteamID64() != serverId) ident.SetSteamID64(serverId);
+}
+
+// Wraps the game's status callback: server connections get the server's identity and a hello
+// once connected.
+void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
+    bool isServer = false;
+    {
+        std::lock_guard lk(g_mu);
+        auto it = g_servers.find(cb->m_hConn);
+        if (it != g_servers.end()) {
+            isServer = true;
+            RewriteToServer(cb->m_info.m_identityRemote, it->second.serverId);
+            int st = cb->m_info.m_eState;
+            if (st == k_ESteamNetworkingConnectionState_Connected) {
+                DT_INFO("connected to the server (connection %u)", cb->m_hConn);
+                SendHello(cb->m_hConn, it->second);
+            } else if (st == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+                       st == k_ESteamNetworkingConnectionState_ProblemDetectedLocally) {
+                DT_INFO("server connection %u ended: %d %s", cb->m_hConn, cb->m_info.m_eEndReason,
+                        cb->m_info.m_szEndDebug);
+                if (it->second.kickReason.empty() && st == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+                    dt::client::Toast(std::string("Lost the server: ") + cb->m_info.m_szEndDebug, 12);
+            }
+        }
+    }
+    // A per-connection callback only ever arrives here for the server connections we dialed.
+    auto target = isServer && g_gameConnCb ? g_gameConnCb : g_gameGlobalCb;
+    if (target) target(cb);
+}
+
+// ---- hooks ----
+
+HSteamNetConnection H_ConnectP2P(void* self, const SteamNetworkingIdentity* who, int vport, int nOpt,
+                                 const SteamNetworkingConfigValue_t* opts) {
+    uint64 id = who ? who->GetSteamID64() : 0;
+    auto ep = dt::DecodeId(id, dt::IdKind::Server);
+    if (!ep || !o_ConnectByIP) return o_ConnectP2P(self, who, vport, nOpt, opts);
+
+    std::vector<SteamNetworkingConfigValue_t> options;
+    for (int i = 0; i < nOpt; ++i) {
+        if (opts[i].m_eValue == k_ESteamNetworkingConfig_IP_AllowWithoutAuth) continue;
+        if (opts[i].m_eValue == k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged) {
+            g_gameConnCb = reinterpret_cast<FnSteamNetConnectionStatusChanged>(opts[i].m_val.m_ptr);
+            SteamNetworkingConfigValue_t v = opts[i];
+            v.m_val.m_ptr = reinterpret_cast<void*>(&OnStatus);
+            options.push_back(v);
+            continue;
+        }
+        options.push_back(opts[i]);
+    }
+    SteamNetworkingConfigValue_t allow{};
+    allow.SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
+    options.push_back(allow);
+
+    SteamNetworkingIPAddr addr{};
+    addr.SetIPv4(ep->ip, ep->port);
+    std::lock_guard lk(g_mu);
+    HSteamNetConnection h = o_ConnectByIP(self, &addr, int(options.size()), options.data());
+    DT_INFO("dialing dtserver %llu at %s (virtual port %d): connection %u", id, dt::FormatEndpoint(*ep).c_str(), vport, h);
+    if (h) {
+        ServerConn s;
+        s.serverId = id;
+        s.sockets = self;
+        g_servers[h] = s;
+        EnsureToasts();
+    }
+    return h;
+}
+
+bool H_GetConnectionInfo(void* self, HSteamNetConnection h, SteamNetConnectionInfo_t* info) {
+    bool ok = o_GetConnectionInfo(self, h, info);
+    if (ok && info) {
+        std::lock_guard lk(g_mu);
+        auto it = g_servers.find(h);
+        if (it != g_servers.end()) RewriteToServer(info->m_identityRemote, it->second.serverId);
+    }
+    return ok;
+}
+
+int H_Receive(void* self, HSteamNetConnection h, SteamNetworkingMessage_t** out, int max) {
+    int n = o_Receive(self, h, out, max);
+    if (n <= 0) return n;
+    std::lock_guard lk(g_mu);
+    auto it = g_servers.find(h);
+    if (it == g_servers.end()) return n;
+    int kept = 0;
+    for (int i = 0; i < n; ++i) {
+        SteamNetworkingMessage_t* m = out[i];
+        if (dt::sc::IsFrame(m->m_pData, std::size_t(m->m_cbSize))) {
+            if (auto f = dt::sc::Decode(m->m_pData, std::size_t(m->m_cbSize))) HandleFrame(it->second, *f);
+            m->Release();
+            continue;
+        }
+        RewriteToServer(m->m_identityPeer, it->second.serverId);
+        out[kept++] = m;
+    }
+    return kept;
+}
+
+bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, bool linger) {
+    {
+        std::lock_guard lk(g_mu);
+        g_servers.erase(h);
+    }
+    return o_Close(self, h, reason, debug, linger);
+}
+
+bool H_SetGlobalCb(void* self, FnSteamNetConnectionStatusChanged fn) {
+    g_gameGlobalCb = fn;
+    return o_SetGlobalCb(self, fn ? &OnStatus : nullptr);
+}
+
+// ---- import table patching ----
+
+struct Hook {
+    const char* name;
+    void* replacement;
+    void** original;
+};
+
+int PatchImports(HMODULE exe, const char* dllName, Hook* hooks, int count) {
+    auto base = reinterpret_cast<std::uint8_t*>(exe);
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    int patched = 0;
+    for (auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+        if (_stricmp(reinterpret_cast<char*>(base + d->Name), dllName) != 0) continue;
+        auto names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        auto slots = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++slots) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            auto ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+            for (int i = 0; i < count; ++i) {
+                if (std::strcmp(reinterpret_cast<char*>(ibn->Name), hooks[i].name) != 0) continue;
+                DWORD old;
+                VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &old);
+                *hooks[i].original = reinterpret_cast<void*>(slots->u1.Function);
+                slots->u1.Function = reinterpret_cast<ULONG_PTR>(hooks[i].replacement);
+                VirtualProtect(&slots->u1.Function, sizeof(void*), old, &old);
+                ++patched;
+            }
+        }
+    }
+    return patched;
+}
+
+void Init() {
+    std::string dir = ModuleDir();
+    dt::log::Open(dir + "dtclient.log", 2 * 1024 * 1024, false);
+    DT_INFO("dtclient %s loaded", kModVersion);
+
+    std::string err;
+    if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err))
+        g_toastsWanted = doc->Get("ui").GetBool("toasts", true);
+
+    HMODULE steam = GetModuleHandleA("steam_api64.dll");
+    if (!steam) {
+        DT_WARN("steam_api64.dll is not loaded; nothing to do");
+        return;
+    }
+    if (GetProcAddress(steam, "DtServerShimVersion")) {
+        DT_INFO("this is a dtserver install (the shim is steam_api64.dll); the client mod stays off");
+        return;
+    }
+    o_ConnectByIP = reinterpret_cast<ConnectByIP_t>(GetProcAddress(steam, "SteamAPI_ISteamNetworkingSockets_ConnectByIPAddress"));
+    o_SendToConn = reinterpret_cast<SendToConn_t>(GetProcAddress(steam, "SteamAPI_ISteamNetworkingSockets_SendMessageToConnection"));
+    o_PersonaName = reinterpret_cast<PersonaName_t>(GetProcAddress(steam, "SteamAPI_ISteamFriends_GetPersonaName"));
+    o_Friends = reinterpret_cast<Friends_t>(GetProcAddress(steam, "SteamAPI_SteamFriends_v017"));
+    if (!o_ConnectByIP || !o_SendToConn) {
+        DT_ERROR("steam_api64.dll lacks ConnectByIPAddress or SendMessageToConnection; the mod is off");
+        return;
+    }
+    Hook hooks[] = {
+        {"SteamAPI_ISteamNetworkingSockets_ConnectP2P", reinterpret_cast<void*>(&H_ConnectP2P), reinterpret_cast<void**>(&o_ConnectP2P)},
+        {"SteamAPI_ISteamNetworkingSockets_GetConnectionInfo", reinterpret_cast<void*>(&H_GetConnectionInfo), reinterpret_cast<void**>(&o_GetConnectionInfo)},
+        {"SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnConnection", reinterpret_cast<void*>(&H_Receive), reinterpret_cast<void**>(&o_Receive)},
+        {"SteamAPI_ISteamNetworkingSockets_CloseConnection", reinterpret_cast<void*>(&H_Close), reinterpret_cast<void**>(&o_Close)},
+        {"SteamAPI_ISteamNetworkingUtils_SetGlobalCallback_SteamNetConnectionStatusChanged", reinterpret_cast<void*>(&H_SetGlobalCb), reinterpret_cast<void**>(&o_SetGlobalCb)},
+    };
+    int n = PatchImports(GetModuleHandleW(nullptr), "steam_api64.dll", hooks, int(std::size(hooks)));
+    if (n != int(std::size(hooks))) {
+        DT_ERROR("hooked %d of %zu imports; the game's imports changed. The mod is off", n, std::size(hooks));
+        // Put back what was changed so the game runs unmodified.
+        Hook undo[std::size(hooks)];
+        int u = 0;
+        for (auto& h : hooks)
+            if (*h.original) undo[u++] = {h.name, *h.original, h.original};
+        void* scratch[std::size(hooks)];
+        for (int i = 0; i < u; ++i) undo[i].original = &scratch[i];
+        PatchImports(GetModuleHandleW(nullptr), "steam_api64.dll", undo, u);
+        return;
+    }
+    DT_INFO("ready: dtserver IDs dial by address, other dials go to Steam");
+}
+
+}  // namespace
+
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) Init();
+    return TRUE;
+}

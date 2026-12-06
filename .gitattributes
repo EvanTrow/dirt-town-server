@@ -1,0 +1,5 @@
+# Scripts that run inside Linux containers and hosts must keep LF line endings.
+*.sh text eol=lf
+deploy/linux/dtctl text eol=lf
+deploy/linux/*.service text eol=lf
+deploy/docker/Dockerfile text eol=lf

@@ -1,0 +1,7 @@
+/build/
+/run/
+# Game files must never be committed.
+*.pack
+dirttown.exe
+shaders/
+*.log

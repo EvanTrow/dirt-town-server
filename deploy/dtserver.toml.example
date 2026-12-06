@@ -1,0 +1,58 @@
+# dtserver configuration. Copy to dtserver.toml next to dirttown.exe in the server's game folder,
+# or point the DTSERVER_CONFIG environment variable at it.
+
+[server]
+name = "Dirt Town dedicated server"
+# The address players reach. It goes into the server ID, so it must be the public IPv4 address
+# (or the LAN address for a LAN-only server).
+public_ip = "203.0.113.10"
+bind_ip = "0.0.0.0"
+game_port = 27015         # UDP, game traffic
+info_port = 27016         # UDP, server-browser queries; 0 disables
+control_port = 27017      # TCP on 127.0.0.1 only, admin console; 0 disables
+control_password = ""     # if set, a console client must send "auth <password>" first
+motd = "Welcome! Be nice to the dirt."
+# Seats including the server's own hidden one. The game allows 4; 5 keeps 4 players.
+# Above 4 is experimental (docs/re-ledger.md Q7). Range 2..8.
+player_cap = 5
+ban_file = "bans.txt"
+log_file = "dtserver.log"
+log_max_mb = 20
+gns_dll = "GameNetworkingSockets.dll"
+stdin_console = true
+# The game's saves, settings and logs go here instead of %APPDATA%\Dirt Town. Empty = %APPDATA%.
+data_dir = "serverdata"
+
+[steam]
+app_id = 5275590
+# Must match the players' game build, or they are refused. 0 = read it from the Steam app
+# manifest beside the install, if there is one. Set it on a copied install (Linux).
+build_id = 0
+beta_name = ""
+language = "english"
+
+[net]
+# Give players whose Steam identity GNS cannot verify a SteamID made from their address.
+map_address_only_players = true
+connect_timeout_ms = 10000
+connected_timeout_ms = 20000
+
+[autohost]
+# The release game has no --host flag, so the server opens its session through the menus.
+# The script stops as soon as the game starts hosting. Record the steps once against your
+# build (docs/runbook.md, "Recording the autohost script").
+enabled = false
+start_delay_s = 20        # after the first frame; the start screen takes ~20 s to build
+step_delay_ms = 750       # default pause after each step
+retry_after_s = 120       # replay the script if it ends without hosting; 0 = never
+record = false            # true: play nothing; log your own clicks and keys as steps while you
+                          # host by hand, then write autohost-recorded.toml once the game hosts
+steps = [
+  # "click:0.50,0.42",   # a fraction of the window, or pixels
+  # "wait:2000",
+  # "key:RETURN",
+]
+
+[autosave]
+# Not available yet: the game's save routine is not mapped (docs/re-ledger.md Q5).
+interval_min = 0

@@ -1,0 +1,9 @@
+# AMD or Intel GPU through Mesa (RADV / ANV, including Intel Arc). Passes the host's render
+# nodes in. If /dev/dri/renderD* isn't world-accessible on the host, set DT_RENDER_GID to the
+# group that owns it: stat -c %g /dev/dri/renderD128
+services:
+  dtserver:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${DT_RENDER_GID:-video}"

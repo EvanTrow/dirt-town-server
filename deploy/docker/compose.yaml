@@ -1,0 +1,26 @@
+# Dirt Town dedicated server in Docker. Add a GPU file (see the README, "Docker"):
+#   NVIDIA:     docker compose -f compose.yaml -f compose.nvidia.yaml up -d --build
+#   AMD/Intel:  docker compose -f compose.yaml -f compose.dri.yaml up -d --build
+# or set COMPOSE_FILE in .env (copy .env.example).
+name: dtserver
+
+services:
+  dtserver:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: dtserver:latest
+    restart: unless-stopped
+    # docker stop runs the console's stop: warning, kicks, closing the game (up to ~30 s more).
+    stop_grace_period: 90s
+    ports:
+      # Host and container ports must match: the port is part of the server ID players join with.
+      - "${DT_GAME_PORT:-27015}:${DT_GAME_PORT:-27015}/udp"
+      - "${DT_INFO_PORT:-27016}:${DT_INFO_PORT:-27016}/udp"
+    volumes:
+      - "${DT_GAME_DIR:-./game}:/opt/dtserver/game"
+      - "${DT_DIST_DIR:-./dist}:/opt/dtserver/dist:ro"
+    environment:
+      DT_STOP_SECONDS: "${DT_STOP_SECONDS:-10}"
+      DT_REQUIRE_GPU: "${DT_REQUIRE_GPU:-0}"
+      DTCTL_PASSWORD: "${DTCTL_PASSWORD:-}"

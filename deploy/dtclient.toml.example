@@ -1,0 +1,5 @@
+# dtclient configuration (optional). Copy to dtclient.toml next to dirttown.exe.
+
+[ui]
+# Show server messages (MOTD, say, kick reasons, restarts) over the game.
+toasts = true

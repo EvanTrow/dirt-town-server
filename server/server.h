@@ -1,0 +1,134 @@
+// dtserver: shared state of the server shim (built as steam_api64.dll).
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "../common/steam_types.h"
+#include "../common/steamid_codec.h"
+
+namespace dt::srv {
+
+constexpr const char* kShimVersion = "0.1.0";
+
+struct Config {
+    // [server]
+    std::string name = "Dirt Town dedicated server";
+    std::string publicIp;  // required: goes into the server ID players connect with
+    std::string bindIp = "0.0.0.0";
+    int gamePort = 27015;
+    int infoPort = 27016;     // 0 disables the info responder
+    int controlPort = 27017;  // loopback TCP admin console; 0 disables
+    std::string controlPassword;
+    std::string motd;
+    int playerCap = 5;  // total seats including the hidden server player
+    std::string banFile = "bans.txt";
+    std::string logFile = "dtserver.log";
+    int logMaxMb = 20;
+    std::string gnsDll = "GameNetworkingSockets.dll";
+    bool stdinConsole = true;
+    // The game keeps saves, settings and logs under %APPDATA%\Dirt Town. The shim points that
+    // at this folder (relative to the exe) so the server's data stays with the server and never
+    // mixes with a player's install on the same machine. Empty = leave %APPDATA% alone.
+    std::string dataDir = "serverdata";
+
+    // [steam]
+    std::uint32_t appId = 5275590;
+    int buildId = 0;  // 0 = read from the Steam app manifest if one is found
+    std::string betaName;
+    std::string language = "english";
+
+    // [net]
+    bool mapAddressOnlyPlayers = true;
+    int connectTimeoutMs = 10000;
+    int connectedTimeoutMs = 20000;
+
+    // [autohost]
+    bool autohost = false;
+    int autohostDelayS = 15;
+    int autohostStepMs = 750;
+    int autohostRetryS = 0;  // 0 = never retry
+    std::vector<std::string> autohostSteps;
+    bool autohostRecord = false;  // log the operator's clicks and keys as steps instead of playing
+
+    // [autosave]
+    int autosaveMinutes = 0;  // waits on the save routine (RE ledger Q5)
+
+    // derived
+    std::string baseDir;  // folder of the game exe, with trailing slash
+    Endpoint publicEndpoint;
+};
+
+Config& Cfg();
+bool LoadConfig(std::string* error);
+std::string ResolvePath(const std::string& p);  // relative to the exe folder
+
+std::uint64_t ServerSteamId();
+
+// ---- networking (net.cpp) ------------------------------------------------------------------
+struct PlayerRow {
+    steam::HSteamNetConnection conn = 0;
+    std::uint64_t steamId = 0;
+    std::string address;
+    std::string name;  // from the mod's hello; empty for players without the mod
+    std::string modVersion;
+    int state = 0;
+    int pingMs = -1;
+    float quality = -1;
+    double connectedS = 0;
+    bool gameAccepted = false;
+};
+
+bool NetInit(std::string* error);
+void NetShutdown();
+bool NetAvailable();
+std::vector<PlayerRow> NetPlayers();
+int NetPlayerCount();
+bool NetKick(steam::HSteamNetConnection conn, const std::string& reason);
+void NetSay(const std::string& text);
+void NetBroadcastShutdown(int seconds, const std::string& text);
+void NetSetMotd(const std::string& motd);
+void NetTick();  // from the RunFrame tick
+bool NetIsHosting();
+
+// ---- bans (bans.cpp) -----------------------------------------------------------------------
+void BansLoad();
+bool BansAdd(const std::string& entry, const std::string& note);
+bool BansRemove(const std::string& entry);
+bool BansMatch(std::uint64_t steamId, std::uint32_t ip);
+std::vector<std::string> BansList();
+
+// ---- console (console.cpp) -----------------------------------------------------------------
+void ConsoleStart();
+void ConsoleStop();
+// Runs queued commands on the game's main thread.
+void ConsolePump();
+
+// ---- info responder (query.cpp) ------------------------------------------------------------
+void QueryStart();
+void QueryStop();
+void QuerySetSite(const std::string& site);
+std::string QuerySite();
+
+// ---- patches and startup (patches.cpp, autohost.cpp) ---------------------------------------
+struct PatchStatus {
+    std::string name;
+    bool applied = false;
+    std::string detail;
+};
+void PatchesApply();
+std::vector<PatchStatus> PatchesStatus();
+bool PatchSetCap(int cap, std::string* detail);
+int CurrentCap();
+
+void AutohostTick();
+std::string AutohostState();
+
+// ---- lifecycle (tick.cpp) ------------------------------------------------------------------
+void Tick();
+void RequestStop(int seconds, const std::string& reason);
+bool StopPending();
+double NowS();
+
+}  // namespace dt::srv

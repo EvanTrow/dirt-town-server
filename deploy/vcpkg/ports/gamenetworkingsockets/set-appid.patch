@@ -1,0 +1,17 @@
+--- a/src/steamnetworkingsockets/clientlib/csteamnetworkingsockets.cpp
++++ b/src/steamnetworkingsockets/clientlib/csteamnetworkingsockets.cpp
+@@ -2543,6 +2543,14 @@
+ 	return &s_utils;
+ }
+ 
++// dirt-town-server: Steam clients present certs bound to an AppID, and the open-source
++// build has no way to say which app it serves, so it refuses every one of them.
++STEAMNETWORKINGSOCKETS_INTERFACE void GameNetworkingSockets_SetAppID( uint32 nAppID )
++{
++	SteamNetworkingGlobalLock lock( "GameNetworkingSockets_SetAppID" );
++	static_cast<CSteamNetworkingUtils *>( SteamNetworkingUtils_LibV4() )->SetAppID( nAppID );
++}
++
+ #ifdef STEAMNETWORKINGSOCKETS_ENABLE_STEAMNETWORKINGMESSAGES
+ 
+ STEAMNETWORKINGSOCKETS_INTERFACE ISteamNetworkingMessages* SteamNetworkingMessages_LibV2()

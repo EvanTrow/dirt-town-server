@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Sends one command to the dtserver admin console on 127.0.0.1 and prints the reply.
+#   dtctl status
+#   dtctl stop 60 "restarting for an update"
+#   DTCTL_PASSWORD=secret dtctl players
+set -euo pipefail
+PORT="${DTCTL_PORT:-27017}"
+[ $# -ge 1 ] || { echo "usage: dtctl <command> [args...]" >&2; exit 2; }
+
+exec 3<>"/dev/tcp/127.0.0.1/${PORT}" || { echo "dtserver console is not reachable on port ${PORT}" >&2; exit 1; }
+if [ -n "${DTCTL_PASSWORD:-}" ]; then
+  printf 'auth %s\n' "$DTCTL_PASSWORD" >&3
+  while IFS= read -r -t 15 line <&3; do [ "$line" = "." ] && break; done
+fi
+printf '%s\n' "$*" >&3
+while IFS= read -r -t 15 line <&3; do
+  [ "$line" = "." ] && break
+  printf '%s\n' "$line"
+done
+exec 3>&-

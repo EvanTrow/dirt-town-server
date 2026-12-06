@@ -1,0 +1,25 @@
+# systemd unit for the Dirt Town dedicated server.
+# Install: copy to /etc/systemd/system/, create the dtserver user, then
+#   systemctl daemon-reload && systemctl enable --now dtserver
+[Unit]
+Description=Dirt Town dedicated server (dtserver)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dtserver
+Group=dtserver
+Environment=DTSERVER_DIR=/opt/dtserver/game
+Environment=WINEPREFIX=/opt/dtserver/prefix
+ExecStart=/opt/dtserver/run.sh
+# Warn players, kick them with a reason, close the game. The console's own timer does the waiting.
+ExecStop=/opt/dtserver/dtctl stop 30 "the server is restarting"
+ExecStop=/bin/sh -c 'while kill -0 $MAINPID 2>/dev/null; do sleep 1; done'
+TimeoutStopSec=90
+Restart=always
+RestartSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

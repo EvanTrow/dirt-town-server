@@ -1,0 +1,131 @@
+// Info responder for the server browser (protocol in common/info_proto.h).
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <thread>
+
+#include "../common/info_proto.h"
+#include "../common/log.h"
+#include "server.h"
+
+namespace dt::srv {
+
+namespace {
+std::atomic<bool> g_running{false};
+SOCKET g_sock = INVALID_SOCKET;
+std::thread g_thread;
+std::mutex g_mu;
+std::string g_site = "(not hosting yet)";
+
+std::string JsonEscape(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\n': o += "\\n"; break;
+            case '\r': o += "\\r"; break;
+            case '\t': o += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char b[8];
+                    std::snprintf(b, sizeof b, "\\u%04x", c);
+                    o += b;
+                } else {
+                    o += char(c);
+                }
+        }
+    }
+    return o;
+}
+
+std::string BuildJson() {
+    const auto& c = Cfg();
+    char buf[900];
+    std::snprintf(buf, sizeof buf,
+                  "{\"name\":\"%s\",\"site\":\"%s\",\"players\":%d,\"cap\":%d,\"hosting\":%s,\"id\":\"%llu\","
+                  "\"build\":%d,\"beta\":\"%s\",\"shim\":\"%s\"}",
+                  JsonEscape(c.name.substr(0, 64)).c_str(), JsonEscape(QuerySite().substr(0, 64)).c_str(),
+                  NetPlayerCount(), CurrentCap() - 1, NetIsHosting() ? "true" : "false", ServerSteamId(), c.buildId,
+                  JsonEscape(c.betaName.substr(0, 32)).c_str(), kShimVersion);
+    return buf;
+}
+
+void Loop() {
+    // Simple per-address rate limit: at most 20 answers per address per 10 s.
+    std::map<std::uint32_t, std::pair<double, int>> recent;
+    char req[info::kRequestSize + 64];
+    while (g_running) {
+        sockaddr_in from{};
+        int fromLen = sizeof from;
+        int n = recvfrom(g_sock, req, sizeof req, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        if (n == SOCKET_ERROR) {
+            if (!g_running) break;
+            continue;
+        }
+        if (n < int(info::kRequestSize) || std::memcmp(req, info::kRequestMagic, 4) != 0) continue;
+        double now = NowS();
+        auto& [since, count] = recent[from.sin_addr.s_addr];
+        if (now - since > 10) {
+            since = now;
+            count = 0;
+        }
+        if (++count > 20) continue;
+        if (recent.size() > 4096) recent.clear();
+
+        std::string json = BuildJson();
+        std::string resp(info::kResponseMagic, 4);
+        resp.append(req + 4, 4);  // nonce
+        resp += json;
+        if (resp.size() > info::kMaxResponse) resp.resize(info::kMaxResponse);
+        sendto(g_sock, resp.data(), int(resp.size()), 0, reinterpret_cast<sockaddr*>(&from), fromLen);
+    }
+}
+}  // namespace
+
+void QuerySetSite(const std::string& site) {
+    std::lock_guard lk(g_mu);
+    g_site = site;
+}
+
+std::string QuerySite() {
+    std::lock_guard lk(g_mu);
+    return g_site;
+}
+
+void QueryStart() {
+    const auto& c = Cfg();
+    if (c.infoPort <= 0) return;
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(u_short(c.infoPort));
+    auto bindEp = ParseEndpoint(c.bindIp, 1);
+    a.sin_addr.s_addr = htonl(bindEp ? bindEp->ip : INADDR_ANY);
+    if (bind(g_sock, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+        DT_ERROR("info: cannot bind UDP %s:%d (error %d)", c.bindIp.c_str(), c.infoPort, WSAGetLastError());
+        closesocket(g_sock);
+        g_sock = INVALID_SOCKET;
+        return;
+    }
+    g_running = true;
+    g_thread = std::thread(Loop);
+    DT_INFO("info: answering server-browser queries on UDP %d", c.infoPort);
+}
+
+void QueryStop() {
+    if (!g_running) return;
+    g_running = false;
+    closesocket(g_sock);
+    g_sock = INVALID_SOCKET;
+    if (g_thread.joinable()) g_thread.join();
+}
+
+}  // namespace dt::srv

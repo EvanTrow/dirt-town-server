@@ -1,0 +1,14 @@
+# NVIDIA GPU. Needs the proprietary driver on the host and the NVIDIA Container Toolkit
+# (nvidia-ctk runtime configure --runtime=docker). "graphics" brings in the Vulkan driver.
+services:
+  dtserver:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
+      NVIDIA_DRIVER_CAPABILITIES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, graphics, compute, utility, display]
