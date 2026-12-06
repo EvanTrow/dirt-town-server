@@ -9,39 +9,6 @@ The server is the real game, running as host with a replacement `steam_api64.dll
 - The reverse-engineering evidence is in [docs/re-ledger.md](docs/re-ledger.md).
 - Operations are in [docs/runbook.md](docs/runbook.md).
 
-## Status
-
-| Part | State |
-|---|---|
-| Fake Steam layer: all 72 imports, user, lobby, stats, UGC, manual dispatch | Done. The game starts on it, reaches the main menu and exits cleanly. |
-| Data folder redirect (`serverdata\`) | Done and tested. |
-| Player cap patch (default 5 seats = 4 players + the server) | Done. The signature matched and the patch applied in build 27140130. Caps above 4 are experimental. |
-| Admin console (stdin + loopback TCP): status, players, kick, ban, unban, say, motd, cap, hide, patches, json, stop, kill | Done. Tested without players. |
-| Info responder (UDP, padded queries, rate-limited) | Done and tested. |
-| GNS networking: listen by IP, ban filter, identity mapping, kicks, side channel | Tested with `dt_spike`: real Steam's `ConnectByIPAddress` → the shim on GNS 1.6.1. It connected, used three lanes, echoed a 60 KB message, sent the Welcome, and saw the player's SteamID. Needs the GNS patch in `deploy/vcpkg/ports`. SteamID bans can be spoofed (plan review, finding 6). |
-| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Done. A player joined the Docker server over the LAN, and a local server from the in-game browser's **JOIN**. It loads and stays off in a server install. |
-| Docker image (Wine 11 + vkd3d-proton + DXVK dxgi + Xvfb, NVIDIA or AMD/Intel GPU) | Runs on an Intel Arc A770 (Unraid 7.3, Mesa 25). The game reaches the main menu and its GPU ground probes match the CPU. The console, the LAN browser query and `docker stop` (12 s, exit 0) work. NVIDIA is untested. It hosts on its own after a restart, and a LAN player has joined. |
-| In-game server browser (F7): list, query, JOIN, Copy ID | Done (ledger Q8). Opened, added a server and joined it from the main menu, on Windows. Not tried under Proton or on Steam Deck. |
-| Host a site from start-up (`[host]`) | Done (ledger Q4). The shim fills in the window loop's own site, save and host arguments, so the game opens the site and hosts it with no menus. `[autohost]` (recorded menu clicks) stays for a server with no `[host]` site. |
-| Headless: no screen, no GPU (`[render]`) | Done (ledger Q10). The game's own offscreen mode, its draw calls turned off, 30 frames a second. Mesa's llvmpipe runs the simulation of Flower Hill on about 4 CPU cores and 5 GB of memory, holding 60 ticks a second. Valley, a much bigger site, manages only about 9 ticks a second on the CPU, so big sites need a GPU. A full session with players on llvmpipe has not been played yet. |
-| Web manager (`deploy/manager/`, Docker's default) | Runs and restarts the server; picks the hosted site and save; edits every `dtserver.toml` setting and the game's own settings; saves (download, upload, restore backups); players, bans, console, logs. |
-| Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
-| Saves | The game saves the hosted site every 5 minutes and as it closes (ledger Q5). `[host] save` picks the save it opens. A console `save` on demand waits on RE. |
-
-## Build
-
-Needs Visual Studio 2022 or later with the C++ x64 tools, plus CMake and Ninja on `PATH`.
-
-```powershell
-.\build.ps1
-```
-
-Outputs in `build\`:
-
-- `steam_api64.dll`: the server shim
-- `version.dll`: the client mod, with the in-game server browser
-- `dt_tests.exe`: unit tests, also run by the script
-
 ## Install
 
 **Server.** In a separate copy of the game folder, never the Steam install:
@@ -166,6 +133,39 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 | `kill` | TCP only: ends the process at once, even when the game's loop is stuck |
 
 `<player>` is the index from `players`, a connection handle or a SteamID.
+
+## Status
+
+| Part | State |
+|---|---|
+| Fake Steam layer: all 72 imports, user, lobby, stats, UGC, manual dispatch | Done. The game starts on it, reaches the main menu and exits cleanly. |
+| Data folder redirect (`serverdata\`) | Done and tested. |
+| Player cap patch (default 5 seats = 4 players + the server) | Done. The signature matched and the patch applied in build 27140130. Caps above 4 are experimental. |
+| Admin console (stdin + loopback TCP): status, players, kick, ban, unban, say, motd, cap, hide, patches, json, stop, kill | Done. Tested without players. |
+| Info responder (UDP, padded queries, rate-limited) | Done and tested. |
+| GNS networking: listen by IP, ban filter, identity mapping, kicks, side channel | Tested with `dt_spike`: real Steam's `ConnectByIPAddress` → the shim on GNS 1.6.1. It connected, used three lanes, echoed a 60 KB message, sent the Welcome, and saw the player's SteamID. Needs the GNS patch in `deploy/vcpkg/ports`. SteamID bans can be spoofed (plan review, finding 6). |
+| Client mod: ConnectP2P → ConnectByIPAddress, identity rewrite, side channel, toasts | Done. A player joined the Docker server over the LAN, and a local server from the in-game browser's **JOIN**. It loads and stays off in a server install. |
+| Docker image (Wine 11 + vkd3d-proton + DXVK dxgi + Xvfb, NVIDIA or AMD/Intel GPU) | Runs on an Intel Arc A770 (Unraid 7.3, Mesa 25). The game reaches the main menu and its GPU ground probes match the CPU. The console, the LAN browser query and `docker stop` (12 s, exit 0) work. NVIDIA is untested. It hosts on its own after a restart, and a LAN player has joined. |
+| In-game server browser (F7): list, query, JOIN, Copy ID | Done (ledger Q8). Opened, added a server and joined it from the main menu, on Windows. Not tried under Proton or on Steam Deck. |
+| Host a site from start-up (`[host]`) | Done (ledger Q4). The shim fills in the window loop's own site, save and host arguments, so the game opens the site and hosts it with no menus. `[autohost]` (recorded menu clicks) stays for a server with no `[host]` site. |
+| Headless: no screen, no GPU (`[render]`) | Done (ledger Q10). The game's own offscreen mode, its draw calls turned off, 30 frames a second. Mesa's llvmpipe runs the simulation of Flower Hill on about 4 CPU cores and 5 GB of memory, holding 60 ticks a second. Valley, a much bigger site, manages only about 9 ticks a second on the CPU, so big sites need a GPU. A full session with players on llvmpipe has not been played yet. |
+| Web manager (`deploy/manager/`, Docker's default) | Runs and restarts the server; picks the hosted site and save; edits every `dtserver.toml` setting and the game's own settings; saves (download, upload, restore backups); players, bans, console, logs. |
+| Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
+| Saves | The game saves the hosted site every 5 minutes and as it closes (ledger Q5). `[host] save` picks the save it opens. A console `save` on demand waits on RE. |
+
+## Build
+
+Needs Visual Studio 2022 or later with the C++ x64 tools, plus CMake and Ninja on `PATH`.
+
+```powershell
+.\build.ps1
+```
+
+Outputs in `build\`:
+
+- `steam_api64.dll`: the server shim
+- `version.dll`: the client mod, with the in-game server browser
+- `dt_tests.exe`: unit tests, also run by the script
 
 ## Ownership
 
