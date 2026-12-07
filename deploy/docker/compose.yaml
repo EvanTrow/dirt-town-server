@@ -21,11 +21,14 @@ services:
       # The web manager: plain HTTP with no password. Publish it only to a proxy that adds one
       # (DT_WEB_BIND).
       - "${DT_WEB_BIND:-0.0.0.0}:${DT_WEB_PORT:-8080}:8080/tcp"
+      # The site map: a read-only 3D page of the site, safe to publish to players.
+      - "${DT_MAP_BIND:-0.0.0.0}:${DT_MAP_PORT:-8090}:8090/tcp"
     volumes:
       - "${DT_GAME_DIR:-./game}:/opt/dtserver/game"
       - "${DT_DIST_DIR:-./dist}:/opt/dtserver/dist:ro"
     environment:
       DT_STOP_SECONDS: "${DT_STOP_SECONDS:-10}"
+      DT_MAP: "${DT_MAP:-1}"
       DT_REQUIRE_GPU: "${DT_REQUIRE_GPU:-0}"
       DTCTL_PASSWORD: "${DTCTL_PASSWORD:-}"
       LP_NUM_THREADS: "${LP_NUM_THREADS:-8}"

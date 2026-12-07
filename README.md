@@ -111,7 +111,7 @@ The page has no password and serves plain HTTP: anyone who reaches port 8080 con
 
 **How it runs:**
 
-- **Ports:** UDP `27015` (game) and `27016` (browser queries) are published, and TCP `8080` for the web manager. Host and container ports must be the same, because the port is part of the server ID.
+- **Ports:** UDP `27015` (game) and `27016` (browser queries) are published, TCP `8080` for the web manager and TCP `8090` for the site map. Host and container ports must be the same for the UDP ports, because the port is part of the server ID.
 - **Console:** stays on the container's loopback. Reach it with `docker compose exec dtserver dtctl …`. Set `DTCTL_PASSWORD` in `.env` if `control_password` is set.
 - **Stopping:** `docker stop` (and `compose stop`/`down`) runs the console's `stop`: it warns players for `DT_STOP_SECONDS` (default 10), kicks them and closes the game.
   - Compose allows 90 s for this.
@@ -122,6 +122,24 @@ The page has no password and serves plain HTTP: anyone who reaches port 8080 con
 - **Data:** saves, the game's logs, `dtserver.log` and `bans.txt` stay in `game/` (`data_dir = "serverdata"`). Back that folder up. The Wine prefix lives in the image and needs no backup.
 - **No GPU:** the entrypoint names `llvmpipe` as the device and starts. Keep `[render] draw = false`. `LP_NUM_THREADS` trades CPU for headroom: 8 threads held 30 frames a second on 4 cores, 4 threads used 3.3 cores but came close to the frame time. Set `DT_REQUIRE_GPU=1` to refuse to start without a GPU.
 - **Image options:** build args `WINE_BRANCH` (`stable`, `staging`, `devel`), `VKD3D_PROTON_VERSION`, `DXVK_VERSION`, `DT_UID` and `DT_GID`. The prefix belongs to that user, so change these rather than running the container as another user.
+
+## Site map
+
+A read-only web page that shows the hosted site in 3D, low-poly, with the game's own models: the ground as it stands (dug and dumped ground, materials, grass, water), the trees and rocks where they are now (felled trees, cut logs and pushed rocks follow their physics bodies), the machines and the players on foot, with name tags. Machines, players, the ground, trees and rocks are all updated every 2 seconds. A button turns the view straight down. When the server is stopped, the page shows the last map it wrote and how old it is.
+
+- **Port:** `8090` (`DT_MAP_PORT`, `DT_MAP_BIND`). The page only reads, so the port can be forwarded for players. `DT_MAP=0` turns the page off; `[map] enabled = false` also stops the shim from writing the files.
+- **How it works:**
+  - The shim reads the site from the running game every frame it is due, on the game's own thread, and writes `<data_dir>/dtmap/`: `entities.json` (machines and players), `objects.json` (trees and rocks) and `ground.bin`. The two slower files are written only when they change.
+  - `deploy/manager/dtmap.py` serves the page and those files. `dtmanager.py` runs it on its second port; it also runs by itself: `python deploy/manager/dtmap.py --game <game folder> --port 8090`.
+  - The models come from the server's own `data.pack` at run time (`dtassets.py`) and are cached in `<data_dir>/dtmap/models/`. Nothing from the game is in this repository or the image.
+- **Settings:** `[map]` in `dtserver.toml` (`enabled`, `interval_s`, `ground_interval_s`, `ground_cell_m`), also on the manager's Settings tab. The console's `map` shows its state, `map now` writes everything at once and `map probe` logs what it reads.
+- **Cost:** on Flower Hill (14 machines, 469 trees, 1170 rocks), measured on Windows and in Docker under Wine, on the game thread every 2 s:
+  - machines and players: about 0.05 ms;
+  - trees and rocks: about 0.5 ms to read (the rocks and felled trees from their physics bodies) and compare. When something changed, the file's text (about 3 ms) is made on the shim's own writer thread;
+  - ground: about 1.3 ms, at most 2 ms in any one frame, never in the same frame as the trees and rocks.
+
+  A file is written, and fetched again by the page, only when it changed. The ground settles about 15 s after the site loads and then stays put until someone digs. The game's own tick figures were the same with the map on and off (mean about 1.3 ms with nobody on). With a player driving and everything every 2 s, the mean was 1.7 ms and the p99 2.2 ms. The console's `map` shows the last time of each. On a big site, raise `ground_interval_s` if the tick suffers.
+- **Not shown yet:** where a player moved a rock to (rocks show where the site put them), how far a loader or hauler is bent at its hinge (the rear half is drawn straight), and logs from felled trees.
 
 ## Console
 
@@ -139,6 +157,7 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 | `hide [on\|off]` | Show or set whether the server's own figure stays stowed |
 | `patches` | The state of each code patch |
 | `json` | Status, players and patches as one JSON object, for the web manager |
+| `map [now\|probe]` | The site map's state and how long its last passes took; `now` writes it at once, `probe` logs what it reads |
 | `stop [seconds] [reason]` | Warns players, kicks them, closes the game |
 | `kill` | TCP only: ends the process at once, even when the game's loop is stuck |
 
@@ -161,6 +180,7 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 | Headless: no screen, no GPU (`[render]`) | Done (ledger Q10). The game's own offscreen mode, its draw calls turned off, 30 frames a second. Mesa's llvmpipe runs the simulation of Flower Hill on about 4 CPU cores and 5 GB of memory, holding 60 ticks a second. Valley, a much bigger site, manages only about 9 ticks a second on the CPU, so big sites need a GPU. A full session with players on llvmpipe has not been played yet. |
 | Web manager (`deploy/manager/`, Docker's default) | Runs and restarts the server; picks the hosted site and save; edits every `dtserver.toml` setting and the game's own settings; saves (download, upload, restore backups); players, bans, console, logs. |
 | Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
+| Site map (`[map]`, port 8090) | Works on a local server, on Windows and in Docker under Wine with llvmpipe (ledger Q12, Q13): Flower Hill's ground, 469 trees, 1170 rocks and 6 machines with the game's models, all live every 2 s. Tried with a player joined on Windows: their name tag on foot and on the dozer they drove, and the ground they pushed with it, on the page within about 2 s. Not yet tried on other sites or with more than one player. |
 | Saves | The game saves the hosted site every 5 minutes and as it closes (ledger Q5). `[host] save` picks the save it opens. A console `save` on demand waits on RE. |
 
 ## Build

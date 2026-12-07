@@ -5,3 +5,4 @@
 dirttown.exe
 shaders/
 *.log
+__pycache__/

@@ -16,10 +16,14 @@ Python 3.11 or later, standard library only.
   DT_STOP_REASON    shown to players then                                   "the server is restarting"
   DT_FROZEN_S       a console silent this long, with no CPU use, means the
                     game froze: it is ended and started again               120
+  DT_MAP            0 = no site map                                         1
+  DT_MAP_PORT       the site map's port: read-only, safe to publish         8090
+  DT_MAP_BIND       the address it listens on                               0.0.0.0
 
 The page has no password and no TLS: anyone who reaches the port controls the server. Put it
 behind a reverse proxy that adds both (nginx with auth_basic, say), and publish the port only to
-that proxy.
+that proxy. The site map (dtmap.py) is different: it only shows the site, so its port can go
+to players.
 """
 from __future__ import annotations
 
@@ -41,6 +45,8 @@ import threading
 import time
 import tomllib
 import urllib.parse
+
+import dtmap
 
 VERSION = "0.1.0"
 GAME = os.environ.get("DTSERVER_DIR", "/opt/dtserver/game")
@@ -122,13 +128,23 @@ SCHEMA = [
     K("autohost", "retry_after_s", "int", 120, "Retry after (s)", "0 = never retry.", lo=0, hi=86400),
     K("autohost", "record", "bool", False, "Record steps", "Log your own clicks and keys over VNC as steps."),
     K("autohost", "steps", "list", [], "Steps", "One per line: click:x,y  wait:ms  key:NAME"),
+    K("map", "enabled", "bool", True, "Write the site map",
+      "The server writes the site's ground, trees, rocks, machines and players for the site map page "
+      "(DT_MAP_PORT, 8090)."),
+    K("map", "interval_s", "int", 2, "Machines and players every (s)", lo=1, hi=60),
+    K("map", "ground_interval_s", "int", 2, "Ground, trees and rocks every (s)",
+      "Read a few rows a frame; written only when something changed. Raise it on a big site if the tick suffers.",
+      lo=1, hi=3600),
+    K("map", "ground_cell_m", "float", 1.0, "Ground detail (m)",
+      "The map's ground grid. Coarser on big sites: the server keeps it under 400,000 points either way.",
+      lo=0.25, hi=8),
     K("autosave", "interval_min", "int", 0, "Autosave interval (min)",
       "Not available yet (docs/re-ledger.md Q5). The game already saves every 5 minutes and as it closes.", lo=0, hi=1440),
 ]
 SCHEMA_BY_ID = {k["id"]: k for k in SCHEMA}
 SECTIONS = {
     "server": "Server", "host": "Hosted site", "render": "Headless running", "net": "Network",
-    "steam": "Steam", "autohost": "Autohost (menu clicks)", "autosave": "Autosave",
+    "steam": "Steam", "autohost": "Autohost (menu clicks)", "autosave": "Autosave", "map": "Site map",
 }
 
 # Game settings (settings.machine.toml) that [render] low_settings rewrites at every start.
@@ -1462,15 +1478,13 @@ def coerce(k: dict, v):
             if isinstance(v, str):
                 v = v.lower() in ("1", "true", "yes", "on")
             return bool(v)
-        if kind == "int":
+        if kind in ("int", "float"):
             if isinstance(v, bool):
                 raise ValueError
-            v = int(v)
-            if k.get("min") is not None and v < k["min"] or k.get("max") is not None and v > k["max"]:
+            v = int(v) if kind == "int" else float(v)
+            if v != v or k.get("min") is not None and v < k["min"] or k.get("max") is not None and v > k["max"]:
                 raise HttpError(400, f"{k['label']}: {k['min']}..{k['max']}")
             return v
-        if kind == "float":
-            return float(v)
         if kind == "list":
             if isinstance(v, str):
                 v = [s.strip() for s in v.splitlines()]
@@ -1485,6 +1499,13 @@ class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def map_status() -> dict:
+    """What the site map shows about the server: whether it is hosting, and its name."""
+    with SUP.lock:
+        st = SUP.status if SUP.running() else None
+        return {"hosting": bool(st and st.get("hosting")), "name": (st or {}).get("name", "")}
+
+
 def main() -> int:
     global SUP
     if not os.path.isfile(CONFIG):
@@ -1495,6 +1516,7 @@ def main() -> int:
     httpd = Server((bind, port), Handler)
     threading.Thread(target=httpd.serve_forever, name="http", daemon=True).start()
     log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: put a proxy with one in front)")
+    dtmap.start(GAME, map_status)
 
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())

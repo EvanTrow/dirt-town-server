@@ -79,6 +79,20 @@ Talk to the console with any TCP client, for example:
 python -c "import socket;s=socket.create_connection(('127.0.0.1',27017));s.sendall(b'status\n');print(s.recv(4096).decode())"
 ```
 
+## Testing the site map
+
+On the local copy from step 1, with `[host] site` set so it hosts on its own:
+
+1. Add `[map]` to its `dtserver.toml` (from `deploy\dtserver.toml.example`) and start `dirttown.exe`. Once the site has loaded (about 15 s on Windows, 35 s under Wine), `dtserver.log` should print `map: hooked the session pump`, `map: objects: N tree(s), N rock(s)` and `map: ground WxH at 1.00 m`, and `serverdata\dtmap\` should hold `entities.json`, `objects.json` and `ground.bin`.
+2. Serve the page from the repository: `python deploy\manager\dtmap.py --game <the copy> --port 8090 --bind 127.0.0.1`. It should print `N models from the game's data.pack ready`. Open `http://127.0.0.1:8090/`.
+3. Check the machines against the save: in the console, `map probe` logs every machine with its position.
+4. Join with your own game and dtclient. Your figure should appear with your name within 2 s, follow you, and turn into a tag on any machine you drive. Dig or fell a tree: the ground and the trees should change within about 2 s.
+5. Run the tests: `python -m unittest discover -s deploy\manager -p "test_*.py"`.
+
+In Docker the manager runs the map on port 8090; publish it with `-p 8090:8090` (compose does this). `DT_MAP=0` turns the page off (the manager logs `[map] off (DT_MAP=0)`). In the container, `dtctl map` (with `DTCTL_PORT` set when `control_port` is not 27017) shows the export and how long each kind of pass took on the game thread.
+
+**After a game update**, the map's signatures are listed by `dtctl patches` as `map`. If it reads `off`, find the session pump call, the visibility pass's call and the rock size function again (ledger Q12) and update `server/worldmap.cpp`. The field offsets in Q12 can move too: `map probe` shows whether the grid, the machines, the trees and the rocks still read as sensible values.
+
 ## Recording the autohost script
 
 Not needed when `[host] site` is set: the server then opens and hosts its site from start-up (ledger Q4). The script is for a server that must go through the menus.

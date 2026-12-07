@@ -91,6 +91,8 @@ VOLUME ["/opt/dtserver/game"]
 EXPOSE 27015/udp 27016/udp
 # The web manager (plain HTTP, no password). Publish it only to a reverse proxy that adds one.
 EXPOSE 8080/tcp
+# The site map (read-only, no controls): it can be published to players.
+EXPOSE 8090/tcp
 # Only with DT_VNC=1: VNC and noVNC (browser). Publish them on the LAN only, never the internet.
 EXPOSE 5900/tcp 6080/tcp
 

@@ -251,6 +251,7 @@ void PatchesApply() {
     ApplyNoDraw();
     TuneGameSettings();
     DirectHostInstall();
+    MapInstall();
     std::string detail;
     int want = Cfg().playerCap;
     if (want != kGameCap) {
@@ -270,8 +271,11 @@ void PatchesApply() {
 }
 
 std::vector<PatchStatus> PatchesStatus() {
+    std::string map = MapState();  // its own lock
     std::lock_guard lk(g_mu);
-    return g_status;
+    auto out = g_status;
+    out.push_back({"map", map.rfind("exporting", 0) == 0, map});
+    return out;
 }
 
 }  // namespace dt::srv

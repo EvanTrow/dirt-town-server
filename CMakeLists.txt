@@ -35,7 +35,8 @@ add_library(dtserver SHARED
   server/net.cpp
   server/patches.cpp
   server/query.cpp
-  server/tick.cpp)
+  server/tick.cpp
+  server/worldmap.cpp)
 target_link_libraries(dtserver PRIVATE dt_common ws2_32)
 set_target_properties(dtserver PROPERTIES OUTPUT_NAME steam_api64)
 

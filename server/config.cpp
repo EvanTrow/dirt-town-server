@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <algorithm>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -105,6 +106,12 @@ bool LoadConfig(std::string* error) {
     c.draw = r.GetBool("draw", c.draw);
     c.maxFps = int(r.GetInt("max_fps", c.maxFps));
     c.lowSettings = r.GetBool("low_settings", c.lowSettings);
+
+    const auto& mp = doc->Get("map");
+    c.mapEnabled = mp.GetBool("enabled", c.mapEnabled);
+    c.mapIntervalS = std::max(1, int(mp.GetInt("interval_s", c.mapIntervalS)));
+    c.mapGroundIntervalS = std::max(1, int(mp.GetInt("ground_interval_s", c.mapGroundIntervalS)));
+    c.mapGroundCellM = std::clamp(mp.GetFloat("ground_cell_m", c.mapGroundCellM), 0.25, 8.0);
 
     if (c.publicIp.empty()) {
         if (error) *error = "[server] public_ip is required: it is the address players reach and goes into the server ID";

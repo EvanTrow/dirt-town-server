@@ -72,6 +72,12 @@ struct Config {
     bool lowSettings = true;  // offscreen: write a small window and the lowest graphics into the
                               // game's settings.machine.toml at start (less memory, less GPU work)
 
+    // [map]: the live site map (worldmap.cpp), written into <data_dir>/dtmap/ for dtmap.py
+    bool mapEnabled = true;
+    int mapIntervalS = 2;         // machines and players
+    int mapGroundIntervalS = 2;   // ground, trees and rocks (written only when they change)
+    double mapGroundCellM = 1.0;  // ground sample spacing; coarser on big sites
+
     // derived
     std::string baseDir;  // folder of the game exe, with trailing slash
     Endpoint publicEndpoint;
@@ -150,6 +156,11 @@ std::string DirectHostState();
 std::string GameDataHome();    // <data folder>/Dirt Town/<account id>/ (backslashes), with the slash
 void TuneGameSettings();       // [render] low_settings, before the game reads its settings
 std::string AutohostState();
+
+// ---- site map (worldmap.cpp) ----------------------------------------------------------------
+void MapInstall();                          // from PatchesApply: hooks the per-tick walker pass
+std::string MapCommand(const std::string& arg);  // console: map [now|probe]
+std::string MapState();
 
 // ---- lifecycle (tick.cpp) ------------------------------------------------------------------
 void Tick();

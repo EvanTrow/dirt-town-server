@@ -9,3 +9,4 @@ deploy/docker/game/
 deploy/docker/dist/
 deploy/docker/.env
 deploy/manager/__pycache__/
+deploy/manager/test_*.py

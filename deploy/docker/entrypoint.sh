@@ -13,6 +13,7 @@
 #   DT_REQUIRE_GPU    1 = refuse to start on a software Vulkan device  0
 #   DTCTL_PASSWORD    the console password, if dtserver.toml sets one
 #   DT_WEB            1 = the web manager (port 8080; no password)     1
+#                     and the site map (port 8090; read-only)
 #   LP_NUM_THREADS    CPU threads for llvmpipe when there is no GPU    8
 #   DT_VNC            1 = show the screen over VNC (5900) and noVNC (6080); see run.sh  0
 #   DT_VNC_PASSWORD   required with DT_VNC=1

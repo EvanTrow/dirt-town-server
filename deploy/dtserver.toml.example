@@ -81,3 +81,11 @@ steps = [
 # Not available yet (docs/re-ledger.md Q5). The game itself already saves the hosted site every
 # 5 minutes and as it closes.
 interval_min = 0
+
+[map]
+# The site map: the server writes what the game holds into <data_dir>/dtmap/ for dtmap.py, a
+# read-only 3D page of the site (dtmanager serves it on DT_MAP_PORT, 8090).
+enabled = true
+interval_s = 2            # machines and players
+ground_interval_s = 2     # ground, trees and rocks; read a few rows a frame, written only when changed
+ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 400,000 points

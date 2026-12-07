@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirt Town site map</title>
+<link rel="stylesheet" href="/map.css">
+<script type="module" src="/map.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1 id="title">Site map</h1>
+    <span id="pill" class="pill">loading</span>
+  </div>
+  <div class="controls">
+    <button id="view-top" type="button" aria-pressed="false" title="Look straight down (T)">Top-down</button>
+    <button id="view-reset" type="button" title="Back to the whole site (R)">Whole site</button>
+    <button id="list-toggle" type="button" aria-expanded="true">List</button>
+  </div>
+</header>
+<div class="stage">
+  <aside id="list" class="list" aria-label="Players and machines">
+    <h3>Players</h3>
+    <ul id="players"><li class="muted">none</li></ul>
+    <h3>Machines</h3>
+    <ul id="machines"><li class="muted">none</li></ul>
+    <p class="note">Drag to turn, right-drag to move, scroll to zoom. Click a name to go to it.</p>
+  </aside>
+  <div id="view" class="view">
+    <div id="banner" class="banner hidden" role="status"></div>
+  </div>
+</div>
+</body>
+</html>

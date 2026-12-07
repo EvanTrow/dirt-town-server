@@ -111,7 +111,8 @@ std::string Execute(const std::string& line) {
     std::ostringstream o;
     if (c == "help") {
         o << "status | players | kick <player> [reason] | ban <player|steamid|ip> [reason] | unban <steamid|ip>\n"
-             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | json | save | stop [seconds] [reason]\n"
+             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | map [now|probe] | json | save\n"
+             "stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
     } else if (c == "status") {
         const auto& cfg = Cfg();
@@ -214,6 +215,8 @@ std::string Execute(const std::string& line) {
         auto st = PatchesStatus();
         for (std::size_t i = 0; i < st.size(); ++i)
             o << (i ? "\n" : "") << Fmt("%-16s %-8s %s", st[i].name.c_str(), st[i].applied ? "applied" : "off", st[i].detail.c_str());
+    } else if (c == "map") {
+        return MapCommand(w.size() > 1 ? w[1] : "");
     } else if (c == "save") {
         return "save is not available yet: the game's save routine is still unmapped (docs/re-ledger.md Q5)";
     } else if (c == "stop") {
