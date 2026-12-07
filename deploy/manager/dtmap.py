@@ -71,15 +71,35 @@ class MapData:
         self._lib_dir = None
         self._lock = threading.Lock()
         self._cache: dict = {}  # name -> (stamp, raw, gzipped, etag)
+        self._cfg = None  # (stamp, dtserver.toml)
+
+    def config(self) -> dict:
+        """dtserver.toml, re-read only when it changes; {} if missing or unreadable."""
+        path = os.path.join(self.game, "dtserver.toml")
+        try:
+            st = os.stat(path)
+            stamp = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return {}
+        hit = self._cfg
+        if hit and hit[0] == stamp:
+            return hit[1]
+        try:
+            with open(path, "rb") as f:
+                cfg = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            cfg = hit[1] if hit else {}  # mid-write: keep the last good one
+        self._cfg = (stamp, cfg)
+        return cfg
+
+    def enabled(self) -> bool:
+        """[map] enabled in dtserver.toml (default on). Off, the page shows only that it is off."""
+        v = self.config().get("map", {}).get("enabled", True)
+        return v is not False
 
     def data_dir(self) -> str:
         """<game>/<data_dir>, as dtserver.toml's [server] data_dir sets it (default serverdata)."""
-        d = "serverdata"
-        try:
-            with open(os.path.join(self.game, "dtserver.toml"), "rb") as f:
-                d = tomllib.load(f).get("server", {}).get("data_dir", d) or ""
-        except (OSError, tomllib.TOMLDecodeError):
-            pass
+        d = self.config().get("server", {}).get("data_dir", "serverdata") or ""
         if not d:  # the game's own %APPDATA%: the shim then writes next to the exe
             return self.game
         d = d.replace("\\", "/")
@@ -186,6 +206,10 @@ class MapHandler(http.server.BaseHTTPRequestHandler):
                 with open(os.path.join(STATIC, *name.split("/")), "rb") as f:
                     body = f.read()
                 return self._send(200, body, ctype, gz=gzip.compress(body, 6) if len(body) > 4096 else None)
+            if path.startswith("/api/") and not self.data.enabled():
+                # Turned off in the manager ([map] enabled = false): nothing about the site.
+                return self._json({"off": True, "error": "the site map is turned off on this server"},
+                                  200 if path == "/api/snapshot" else 404)
             if path == "/api/snapshot":
                 return self.get_snapshot()
             if path == "/api/ground":

@@ -111,7 +111,7 @@ std::string Execute(const std::string& line) {
     std::ostringstream o;
     if (c == "help") {
         o << "status | players | kick <player> [reason] | ban <player|steamid|ip> [reason] | unban <steamid|ip>\n"
-             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | map [now|probe] | json | save\n"
+             "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | map [on|off|now|probe] | json | save\n"
              "stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
     } else if (c == "status") {

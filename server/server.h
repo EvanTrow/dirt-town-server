@@ -159,7 +159,7 @@ std::string AutohostState();
 
 // ---- site map (worldmap.cpp) ----------------------------------------------------------------
 void MapInstall();                          // from PatchesApply: hooks the per-tick walker pass
-std::string MapCommand(const std::string& arg);  // console: map [now|probe]
+std::string MapCommand(const std::string& arg);  // console: map [on|off|now|probe]
 std::string MapState();
 
 // ---- lifecycle (tick.cpp) ------------------------------------------------------------------

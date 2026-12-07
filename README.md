@@ -127,7 +127,8 @@ The page has no password and serves plain HTTP: anyone who reaches port 8080 con
 
 A read-only web page that shows the hosted site in 3D, low-poly, with the game's own models: the ground as it stands (dug and dumped ground, materials, grass, water), the trees and rocks where they are now (felled trees, cut logs and pushed rocks follow their physics bodies), the machines and the players on foot, with name tags. Machines, players, the ground, trees and rocks are all updated every 2 seconds. A button turns the view straight down. When the server is stopped, the page shows the last map it wrote and how old it is.
 
-- **Port:** `8090` (`DT_MAP_PORT`, `DT_MAP_BIND`). The page only reads, so the port can be forwarded for players. `DT_MAP=0` turns the page off; `[map] enabled = false` also stops the shim from writing the files.
+- **Turning it off:** the map is optional. Untick **Site map → Site map on** on the manager's Settings tab (`[map] enabled = false` in `dtserver.toml`): it applies at once, with no restart. The server stops reading and writing the map, and the page only says the map is turned off: it shows nothing of the site. The console's `map off` / `map on` do the same for the running server only. `DT_MAP=0` also closes the page's port (the container must be recreated for that).
+- **Port:** `8090` (`DT_MAP_PORT`, `DT_MAP_BIND`). The page only reads, so the port can be forwarded for players.
 - **How it works:**
   - The shim reads the site from the running game every frame it is due, on the game's own thread, and writes `<data_dir>/dtmap/`: `entities.json` (machines and players), `objects.json` (trees and rocks) and `ground.bin`. The two slower files are written only when they change.
   - `deploy/manager/dtmap.py` serves the page and those files. `dtmanager.py` runs it on its second port; it also runs by itself: `python deploy/manager/dtmap.py --game <game folder> --port 8090`.
@@ -157,7 +158,7 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 | `hide [on\|off]` | Show or set whether the server's own figure stays stowed |
 | `patches` | The state of each code patch |
 | `json` | Status, players and patches as one JSON object, for the web manager |
-| `map [now\|probe]` | The site map's state and how long its last passes took; `now` writes it at once, `probe` logs what it reads |
+| `map [on\|off\|now\|probe]` | The site map's state and how long its last passes took; `on`/`off` turn it on or off without a restart, `now` writes it at once, `probe` logs what it reads |
 | `stop [seconds] [reason]` | Warns players, kicks them, closes the game |
 | `kill` | TCP only: ends the process at once, even when the game's loop is stuck |
 

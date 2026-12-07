@@ -128,9 +128,10 @@ SCHEMA = [
     K("autohost", "retry_after_s", "int", 120, "Retry after (s)", "0 = never retry.", lo=0, hi=86400),
     K("autohost", "record", "bool", False, "Record steps", "Log your own clicks and keys over VNC as steps."),
     K("autohost", "steps", "list", [], "Steps", "One per line: click:x,y  wait:ms  key:NAME"),
-    K("map", "enabled", "bool", True, "Write the site map",
-      "The server writes the site's ground, trees, rocks, machines and players for the site map page "
-      "(DT_MAP_PORT, 8090)."),
+    K("map", "enabled", "bool", True, "Site map on",
+      "The site map page (DT_MAP_PORT, 8090) and what the server writes for it: the ground, trees, rocks, "
+      "machines and players. Off, the server reads and writes nothing for it and the page only says it is off. "
+      "Applies at once.", live="map"),
     K("map", "interval_s", "int", 2, "Machines and players every (s)", lo=1, hi=60),
     K("map", "ground_interval_s", "int", 2, "Ground, trees and rocks every (s)",
       "Read a few rows a frame; written only when something changed. Raise it on a big site if the tick suffers.",
@@ -1238,7 +1239,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             k = SCHEMA_BY_ID[key_id]
             if k["live"] and SUP.running():
                 cmd = {"motd": lambda: f"motd {v}" if v else None, "cap": lambda: f"cap {v}",
-                       "hide": lambda: f"hide {'on' if v else 'off'}"}[k["live"]]()
+                       "hide": lambda: f"hide {'on' if v else 'off'}",
+                       "map": lambda: f"map {'on' if v else 'off'}"}[k["live"]]()
                 if cmd:
                     try:
                         live.append({"id": key_id, "reply": console_call(*SUP.console_cfg, cmd)})

@@ -62,6 +62,8 @@ button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink
 .list li.muted { padding: 5px 6px; }
 .view { position: relative; flex: 1 1 auto; min-width: 0; background: var(--sky); overflow: hidden; }
 .view canvas { display: block; }
+/* turned off on the server: only the banner */
+body.off .list, body.off .controls, body.off .view > :not(#banner) { display: none; }
 .banner { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; max-width: 90%;
   padding: 6px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 2px 8px #0002; }
 .banner.warn { color: var(--warn); }

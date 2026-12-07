@@ -1218,15 +1218,15 @@ void OnTick(std::uintptr_t game) {
 
 }  // namespace
 
-void MapInstall() {
+namespace {
+
+bool g_installed = false;  // the signatures were found and the pump is hooked (only ever once)
+std::string g_dirUtf8;
+
+// Finds what the export reads and hooks the session pump; at start-up, or when `map on` turns on
+// a map that dtserver.toml had off. Both run on the game thread.
+bool Install() {
     const auto& c = Cfg();
-    std::string dir = ResolvePath(c.dataDir.empty() ? "serverdata" : c.dataDir) + "\\dtmap";
-    g_dir = Wide(dir);
-    if (!c.mapEnabled) {
-        std::lock_guard lk(g_mu);
-        g_state = "off in dtserver.toml ([map] enabled = false)";
-        return;
-    }
     g_text = aob::ModuleSection(nullptr, ".text");
     {
         auto pat = aob::ParsePattern(kRockHullSig);
@@ -1250,19 +1250,59 @@ void MapInstall() {
     bool ok = FindMachines(&why) && InstallPump(&why);
     {
         std::lock_guard lk(g_mu);
-        g_state = ok ? "exporting to " + dir : "off: " + why;
+        g_state = ok ? "exporting to " + g_dirUtf8 : "off: " + why;
     }
     if (!ok) {
         DT_ERROR("map: off (%s)", why.c_str());
-        return;
+        return false;
     }
+    g_installed = true;
     CreateDirectoryW(g_dir.c_str(), nullptr);
     g_writer = std::thread(WriterLoop);
     g_writer.detach();
     DT_INFO("map: hooked the session pump (machines at +0x%llx, players at +0x%llx); writing %s: machines and players "
             "every %d s, ground, trees and rocks every %d s",
-            (unsigned long long)g_machines, (unsigned long long)g_players, dir.c_str(), c.mapIntervalS,
+            (unsigned long long)g_machines, (unsigned long long)g_players, g_dirUtf8.c_str(), c.mapIntervalS,
             c.mapGroundIntervalS);
+    return true;
+}
+
+// Off: the hook stays (it can't be taken out safely) but returns at once. On again: everything
+// is read and written afresh, as at start-up.
+std::string SetEnabled(bool on) {
+    Cfg().mapEnabled = on;
+    if (!on) {
+        g_pass = GroundPass{};
+        std::lock_guard lk(g_mu);
+        g_state = "off (turned off from the console or the web manager)";
+        DT_INFO("map: turned off");
+        return "map off: nothing is read or written until it is turned on again";
+    }
+    g_lastEntities = g_lastGroundStart = g_lastObjects = -1e9;
+    g_lastGroundHash = g_lastObjectsHash = 0;
+    g_pubWater.clear();
+    if (!g_installed) {
+        if (!Install()) return "map " + MapState();
+    } else {
+        std::lock_guard lk(g_mu);
+        g_state = "exporting to " + g_dirUtf8;
+        DT_INFO("map: turned on");
+    }
+    return "map on: exporting to " + g_dirUtf8;
+}
+
+}  // namespace
+
+void MapInstall() {
+    const auto& c = Cfg();
+    g_dirUtf8 = ResolvePath(c.dataDir.empty() ? "serverdata" : c.dataDir) + "\\dtmap";
+    g_dir = Wide(g_dirUtf8);
+    if (!c.mapEnabled) {
+        std::lock_guard lk(g_mu);
+        g_state = "off in dtserver.toml ([map] enabled = false); `map on` turns it on";
+        return;
+    }
+    Install();
 }
 
 std::string MapCommand(const std::string& arg) {
@@ -1270,7 +1310,9 @@ std::string MapCommand(const std::string& arg) {
         g_probe = true;
         return "probe queued: the next tick writes it to the log";
     }
+    if (arg == "on" || arg == "off") return SetEnabled(arg == "on");
     if (arg == "now") {
+        if (!Cfg().mapEnabled || !g_installed) return "map " + MapState();
         g_now = true;
         return "export queued for the next tick";
     }

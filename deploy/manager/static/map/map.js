@@ -250,7 +250,7 @@ async function refreshObjects() {
 // Ground, trees and rocks, every POLL_MS; one round at a time, so a slow link never stacks them up.
 let siteBusy = false;
 async function refreshSite() {
-  if (siteBusy) return;
+  if (siteBusy || document.body.classList.contains("off")) return;
   siteBusy = true;
   try { await refreshGround(false); await refreshObjects(); } finally { siteBusy = false; }
 }
@@ -495,7 +495,17 @@ async function poll() {
     return;
   }
   if (serial !== pollSerial) return;
+  if (snapshot.off) return showOff();
+  if (document.body.classList.contains("off")) return location.reload();  // turned on again: start afresh
   applySnapshot(snapshot);
+}
+
+// Turned off on the server's Settings tab: the page shows nothing of the site.
+function showOff() {
+  document.body.classList.add("off");
+  $("title").textContent = "Site map";
+  setPill("off", "bad");
+  showBanner("The site map is turned off on this server.", "");
 }
 
 function applySnapshot(s) {
@@ -668,6 +678,8 @@ function frame() {
 
 async function start() {
   resize();
+  await poll();
+  if (snapshot && snapshot.off) { setInterval(poll, POLL_MS); return; }
   try {
     const r = await get("/api/models");
     modelIndex = await r.json();

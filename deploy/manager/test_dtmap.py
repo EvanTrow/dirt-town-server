@@ -289,6 +289,31 @@ class MapServerTest(unittest.TestCase):
         self.assertTrue(snap["hosting"])
         self.assertLess(snap["age_s"], 60)
 
+    def test_turned_off_shows_nothing_of_the_site(self):
+        with open(os.path.join(self.export, "entities.json"), "w") as f:
+            json.dump({"v": 1, "site": "flower_hill", "machines": [{"id": 1}], "players": []}, f)
+        with open(os.path.join(self.export, "ground.bin"), "wb") as f:
+            f.write(b"DTMAPG" + bytes(100))
+        toml = os.path.join(self.dir, "dtserver.toml")
+        try:
+            with open(toml, "w") as f:
+                f.write('[server]\ndata_dir = "data"\n\n[map]\nenabled = false\n')
+            r, body = self.get("/api/snapshot")
+            self.assertEqual(r.status, 200)
+            self.assertEqual(json.loads(body)["off"], True)
+            self.assertNotIn(b"flower_hill", body)
+            for path in ("/api/ground", "/api/objects", "/api/models", "/api/model/machine/dozer"):
+                r, body = self.get(path)
+                self.assertEqual(r.status, 404, path)
+                self.assertNotIn(b"DTMAPG", body)
+            r, _ = self.get("/")  # the page itself still loads, to say so
+            self.assertEqual(r.status, 200)
+        finally:
+            with open(toml, "w") as f:
+                f.write('[server]\ndata_dir = "data"\n')
+        r, body = self.get("/api/snapshot")
+        self.assertEqual(json.loads(body)["site"], "flower_hill")
+
     def test_unknown_models_are_refused(self):
         r, _ = self.get("/api/model/machine/NOT_A_NAME!")
         self.assertEqual(r.status, 404)
