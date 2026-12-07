@@ -1,0 +1,6 @@
+// version.dll's resources: the fonts the browser and the toasts print in (fonts/LICENSES.md).
+#include "resource.h"
+
+IDR_FONT_ROBOTO_BOLD RCDATA "fonts/Roboto-Bold.ttf"
+IDR_FONT_ROBOTO_REGULAR RCDATA "fonts/Roboto-Regular.ttf"
+IDR_FONT_COURIER_PRIME RCDATA "fonts/CourierPrime-Regular.ttf"

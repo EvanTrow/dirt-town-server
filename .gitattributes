@@ -3,3 +3,6 @@
 deploy/linux/dtctl text eol=lf
 deploy/linux/*.service text eol=lf
 deploy/docker/Dockerfile text eol=lf
+
+# Fonts the client mod embeds.
+*.ttf binary

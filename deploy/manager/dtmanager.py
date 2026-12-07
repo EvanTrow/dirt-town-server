@@ -46,6 +46,7 @@ import time
 import tomllib
 import urllib.parse
 
+import dtassets
 import dtmap
 
 VERSION = "0.1.0"
@@ -1084,7 +1085,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        extra = dict(extra or {})
+        self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1125,6 +1127,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     name, ctype = STATIC_FILES[url.path]
                     with open(os.path.join(STATIC, name), "rb") as f:
                         return self._send(200, f.read(), ctype)
+                if url.path.startswith("/fonts/"):
+                    data = dtassets.game_font(GAME, url.path[len("/fonts/"):])
+                    if data is None:
+                        raise HttpError(404, "no such font")
+                    return self._send(200, data, "font/ttf", {"Cache-Control": "public, max-age=86400"})
                 fn = getattr(self, "get_" + url.path.strip("/").replace("/", "_").replace("-", "_"), None)
                 if not url.path.startswith("/api/") or fn is None:
                     raise HttpError(404, "not found")

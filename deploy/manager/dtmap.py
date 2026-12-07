@@ -206,6 +206,8 @@ class MapHandler(http.server.BaseHTTPRequestHandler):
                 with open(os.path.join(STATIC, *name.split("/")), "rb") as f:
                     body = f.read()
                 return self._send(200, body, ctype, gz=gzip.compress(body, 6) if len(body) > 4096 else None)
+            if path.startswith("/fonts/"):
+                return self.get_font(path[len("/fonts/"):])
             if path.startswith("/api/") and not self.data.enabled():
                 # Turned off in the manager ([map] enabled = false): nothing about the site.
                 return self._json({"off": True, "error": "the site map is turned off on this server"},
@@ -228,6 +230,12 @@ class MapHandler(http.server.BaseHTTPRequestHandler):
 
     do_GET = do_HEAD = _route
     do_POST = do_PUT = do_DELETE = do_PATCH = _route
+
+    def get_font(self, name: str):
+        data = dtassets.game_font(self.data.game, name)
+        if data is None:
+            return self._json({"error": "no such font"}, 404)
+        self._send(200, data, "font/ttf", {"Cache-Control": "public, max-age=86400"}, gz=gzip.compress(data, 6))
 
     def get_snapshot(self):
         got = self.data.file("entities.json")

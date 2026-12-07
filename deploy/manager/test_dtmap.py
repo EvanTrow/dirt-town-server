@@ -191,6 +191,7 @@ class LibraryTest(unittest.TestCase):
             "machines/loader.toml": b'[mesh]\nfile = "loader.mesh"\n[bucket]\nhalf_width = 1.0\n',
             "machines/loader.mesh": loader_mesh,
             "trees.toml": b'[[species]]\nname = "pine"\nheight = 14.0\n',
+            "fonts/Roboto-Bold.ttf": b"\x00\x01\x00\x00 a font",
             "materials/materials.toml": b'[[material]]\nname = "dirt"\ncolor = [0.5, 0.4, 0.3]\n',
         }
         make_pack(os.path.join(self.dir, "data.pack"), files)
@@ -214,6 +215,13 @@ class LibraryTest(unittest.TestCase):
         # the cache answers a second library without rebuilding
         again = dtassets.Library(self.dir, os.path.join(self.dir, "cache"))
         self.assertEqual(again.index()["models"].keys(), idx["models"].keys())
+
+
+    def test_game_fonts_come_from_the_pack_by_their_page_names(self):
+        self.assertEqual(dtassets.game_font(self.dir, "roboto-bold.ttf"), b"\x00\x01\x00\x00 a font")
+        self.assertIsNone(dtassets.game_font(self.dir, "courier-prime.ttf"))  # not in this pack
+        self.assertIsNone(dtassets.game_font(self.dir, "fonts/Roboto-Bold.ttf"))  # only the page names
+        self.assertIsNone(dtassets.game_font(os.path.join(self.dir, "nowhere"), "roboto-bold.ttf"))
 
 
 class MapServerTest(unittest.TestCase):
@@ -253,7 +261,8 @@ class MapServerTest(unittest.TestCase):
 
     def test_serves_nothing_off_its_list(self):
         for path in ("/../secret.txt", "/secret.txt", "/dtserver.toml", "/vendor/three/../../../map.py",
-                     "/%2e%2e/secret.txt", "/api/model/../../secret", "/api/model/..%2fsecret", "/static/map/map.js"):
+                     "/%2e%2e/secret.txt", "/api/model/../../secret", "/api/model/..%2fsecret", "/static/map/map.js",
+                     "/fonts/../secret.txt", "/fonts/roboto-bold.ttf", "/fonts/data.pack"):
             r, body = self.get(path)
             self.assertEqual(r.status, 404, path)
             self.assertNotIn(b"not for the map", body)

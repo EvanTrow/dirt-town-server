@@ -42,13 +42,16 @@ set_target_properties(dtserver PROPERTIES OUTPUT_NAME steam_api64)
 
 # dtclient: version.dll proxy dropped into players' game folders.
 # The in-game server browser (F7) is part of it.
+# It carries the game's open-licensed fonts as resources (client/fonts/LICENSES.md).
 add_library(dtclient SHARED
   client/browser.cpp
   client/dtclient.cpp
+  client/dtclient.rc
+  client/look.cpp
   client/serverlist.cpp
   client/toast.cpp
   client/version_proxy.cpp)
-target_link_libraries(dtclient PRIVATE dt_common ws2_32 shell32)
+target_link_libraries(dtclient PRIVATE dt_common ws2_32 shell32 gdiplus)
 set_target_properties(dtclient PROPERTIES OUTPUT_NAME version)
 
 # Interop spike (plan phase 2); see docs/runbook.md.

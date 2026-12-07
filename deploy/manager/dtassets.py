@@ -122,6 +122,52 @@ class Pack:
         return tomllib.loads(self.read(name).decode("utf-8"))
 
 
+# ---- fonts ----------------------------------------------------------------------------------------
+# The game's own UI fonts, which the manager's and the map's pages print in: Roboto for headings and
+# buttons, Courier Prime for typed values (as on the game's start screen). Both are open-licensed and
+# the game ships them unmodified; like the models, they are read from the server's own copy of the
+# game, so nothing is shipped here. A page whose font can't be read falls back to the system's.
+FONTS = {
+    "roboto-bold.ttf": "fonts/Roboto-Bold.ttf",
+    "roboto-regular.ttf": "fonts/Roboto-Regular.ttf",
+    "courier-prime.ttf": "fonts/CourierPrime-Regular.ttf",
+}
+_font_lock = threading.Lock()
+_font_pack: tuple = (None, None)  # (stamp, Pack or None)
+_font_cache: dict = {}            # (stamp, name) -> bytes or None
+
+
+def game_font(game_dir: str, name: str) -> bytes | None:
+    """One of FONTS from the game's data.pack, or None when the game folder can't give it."""
+    global _font_pack
+    entry = FONTS.get(name)
+    if entry is None:
+        return None
+    pack_path, exe_path = os.path.join(game_dir, "data.pack"), os.path.join(game_dir, "dirttown.exe")
+    try:
+        st, se = os.stat(pack_path), os.stat(exe_path)
+    except OSError:
+        return None
+    stamp = (game_dir, st.st_size, int(st.st_mtime), se.st_size, int(se.st_mtime))
+    with _font_lock:
+        if (stamp, name) in _font_cache:
+            return _font_cache[(stamp, name)]
+        if _font_pack[0] != stamp:  # a game update: start over
+            _font_cache.clear()
+            try:
+                _font_pack = (stamp, Pack(pack_path, exe_path))
+            except (OSError, PackError):
+                _font_pack = (stamp, None)
+        data = None
+        if _font_pack[1] is not None:
+            try:
+                data = _font_pack[1].read(entry)
+            except (OSError, PackError, KeyError, zlib.error):
+                data = None
+        _font_cache[(stamp, name)] = data
+        return data
+
+
 # ---- geometry helpers -----------------------------------------------------------------------------
 def quat_matrix(q):
     x, y, z, w = q

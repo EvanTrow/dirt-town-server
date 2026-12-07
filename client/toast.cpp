@@ -2,19 +2,22 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
+
+#include "look.h"
 
 namespace dt::client {
 
 namespace {
 
 constexpr UINT WM_DT_UPDATE = WM_APP + 1;
-constexpr COLORREF kKey = RGB(255, 0, 255);
-constexpr int kWidth = 720;
-constexpr int kLine = 34;
+constexpr COLORREF kKey = RGB(255, 0, 255);  // the gaps between notes, shown through
 
 struct Item {
     std::wstring text;
@@ -27,6 +30,7 @@ std::thread g_thread;
 std::atomic<DWORD> g_threadId{0};
 std::atomic<bool> g_enabled{false};
 HWND g_wnd = nullptr;
+HFONT g_font = nullptr;  // the toast thread only
 
 std::wstring Widen(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
@@ -55,15 +59,30 @@ HWND GameWindow() {
     return ctx.found;
 }
 
+double g_scale = 1.0;
+
+int S(double v) { return int(v * g_scale + 0.5); }
+
+// Each toast is one of the game's message notes ("Excavator: done"): a slip of ticket paper with
+// the text in bold ink over an ink underline. The notes stack down from the top of the game's
+// view, each as wide as its text.
+constexpr int kNoteH = 46, kGap = 8, kPadX = 16;
+
+int NoteWidth(HDC dc, const std::wstring& text) {
+    SIZE sz{};
+    GetTextExtentPoint32W(dc, text.c_str(), int(text.size()), &sz);
+    return sz.cx + 2 * S(kPadX);
+}
+
 void Layout() {
-    std::size_t n;
+    std::vector<std::wstring> texts;
     {
         std::lock_guard lk(g_mu);
         ULONGLONG now = GetTickCount64();
         while (!g_items.empty() && g_items.front().until <= now) g_items.pop_front();
-        n = g_items.size();
+        for (auto& it : g_items) texts.push_back(it.text);
     }
-    if (n == 0) {
+    if (texts.empty()) {
         ShowWindow(g_wnd, SW_HIDE);
         return;
     }
@@ -72,43 +91,55 @@ void Layout() {
         GetClientRect(game, &gr);
         MapWindowPoints(game, nullptr, reinterpret_cast<POINT*>(&gr), 2);
     }
-    int h = int(n) * kLine + 16;
-    int x = gr.left + ((gr.right - gr.left) - kWidth) / 2;
-    int y = gr.top + 60;
-    SetWindowPos(g_wnd, HWND_TOPMOST, x, y, kWidth, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(g_wnd, nullptr, TRUE);
+    int gw = gr.right - gr.left, gh = gr.bottom - gr.top;
+    double s = std::clamp(gh / 1080.0, 0.75, 3.0);
+    if (std::abs(s - g_scale) > 0.01) {
+        g_scale = s;
+        if (g_font) DeleteObject(g_font);
+        g_font = nullptr;
+    }
+    if (!g_font) g_font = look::MakeFont(look::Face::Head, S(19));
+    int w = S(260);
+    HDC dc = GetDC(g_wnd);
+    HGDIOBJ old = SelectObject(dc, g_font);
+    for (auto& t : texts) w = std::max(w, NoteWidth(dc, t));
+    SelectObject(dc, old);
+    ReleaseDC(g_wnd, dc);
+    w = std::min(w, gw * 9 / 10);
+    int h = int(texts.size()) * (S(kNoteH) + S(kGap)) - S(kGap);
+    int x = gr.left + (gw - w) / 2;
+    int y = gr.top + S(60);
+    SetWindowPos(g_wnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
 LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_ERASEBKGND: return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(w, &ps);
             RECT rc;
             GetClientRect(w, &rc);
-            HBRUSH key = CreateSolidBrush(kKey);
-            FillRect(dc, &rc, key);
-            DeleteObject(key);
-            HBRUSH bg = CreateSolidBrush(RGB(24, 22, 18));
-            HPEN pen = CreatePen(PS_SOLID, 2, RGB(214, 160, 72));
-            SelectObject(dc, bg);
-            SelectObject(dc, pen);
-            RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, 14, 14);
-            DeleteObject(bg);
-            DeleteObject(pen);
-            HFONT font = CreateFontW(22, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
-                                     L"Segoe UI");
-            SelectObject(dc, font);
+            look::Fill(dc, rc, kKey);
+            if (!g_font) g_font = look::MakeFont(look::Face::Head, S(19));
+            HGDIOBJ oldFont = SelectObject(dc, g_font);
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, RGB(240, 232, 214));
+            SetTextColor(dc, look::kInk);
             std::lock_guard lk(g_mu);
-            int y = 8;
+            int y = 0;
             for (auto& it : g_items) {
-                RECT line{12, y, rc.right - 12, y + kLine};
-                DrawTextW(dc, it.text.c_str(), -1, &line, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-                y += kLine;
+                int nw = std::min<int>(rc.right, NoteWidth(dc, it.text));
+                int x = (rc.right - nw) / 2;
+                RECT note{x, y, x + nw, y + S(kNoteH)};
+                look::Paper(dc, note, look::kTicketTop, look::kTicketBottom, look::kTicketRule, std::max(5, S(10)));
+                RECT text{note.left + S(kPadX), note.top + S(4), note.right - S(kPadX), note.top + S(32)};
+                DrawTextW(dc, it.text.c_str(), -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                look::Fill(dc, RECT{text.left, note.top + S(34), text.right, note.top + S(34) + std::max(2, S(2.4))},
+                           look::kInk);
+                y += S(kNoteH) + S(kGap);
             }
-            DeleteObject(font);
+            SelectObject(dc, oldFont);
             EndPaint(w, &ps);
             return 0;
         }
@@ -127,9 +158,9 @@ void Thread() {
     wc.lpszClassName = L"dtclient_toast";
     RegisterClassW(&wc);
     g_wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                            wc.lpszClassName, L"", WS_POPUP, 0, 0, kWidth, kLine, nullptr, nullptr, wc.hInstance,
+                            wc.lpszClassName, L"", WS_POPUP, 0, 0, 260, 46, nullptr, nullptr, wc.hInstance,
                             nullptr);
-    SetLayeredWindowAttributes(g_wnd, kKey, 230, LWA_COLORKEY | LWA_ALPHA);
+    SetLayeredWindowAttributes(g_wnd, kKey, 245, LWA_COLORKEY | LWA_ALPHA);
     SetTimer(g_wnd, 1, 500, nullptr);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -137,6 +168,8 @@ void Thread() {
         DispatchMessageW(&m);
     }
     DestroyWindow(g_wnd);
+    if (g_font) DeleteObject(g_font);
+    g_font = nullptr;
 }
 
 }  // namespace

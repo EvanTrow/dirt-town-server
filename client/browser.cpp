@@ -11,10 +11,21 @@
 #include <cwchar>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
+// GDI+ draws the anti-aliased marks (the pencil circle, the cross, the dots, the clip); its headers
+// want min and max, which NOMINMAX takes away.
+namespace Gdiplus {
+using std::max;
+using std::min;
+}  // namespace Gdiplus
+#include <objidl.h>
+#include <gdiplus.h>
+
 #include "../common/log.h"
+#include "look.h"
 #include "serverlist.h"
 #include "toast.h"
 
@@ -41,22 +52,22 @@ enum Id : int {
     kRow0 = 1000,
 };
 
-constexpr COLORREF kBg = RGB(24, 22, 18);
-constexpr COLORREF kPanelEdge = RGB(214, 160, 72);
-constexpr COLORREF kText = RGB(240, 232, 214);
-constexpr COLORREF kMuted = RGB(150, 140, 122);
-constexpr COLORREF kAmber = RGB(214, 160, 72);
-constexpr COLORREF kGood = RGB(126, 196, 112);
-constexpr COLORREF kBad = RGB(222, 110, 86);
-constexpr COLORREF kRowHover = RGB(38, 34, 28);
-constexpr COLORREF kRowSel = RGB(58, 46, 28);
-constexpr COLORREF kButton = RGB(44, 40, 33);
-constexpr COLORREF kButtonHover = RGB(66, 58, 44);
-constexpr COLORREF kField = RGB(14, 13, 11);
-constexpr COLORREF kLine = RGB(64, 58, 48);
+using namespace look;
 
-// Logical size of the panel; everything is multiplied by the scale.
-constexpr int kW = 880, kH = 540, kPad = 22, kRowH = 52;
+// Logical size of the panel; everything is multiplied by the scale. The panel is a sheet of the
+// game's clipboard paper: the clip stands above the sheet's top edge, and the board shows below
+// and to the right of it.
+constexpr int kW = 920, kH = 600;
+constexpr int kTop = 18;                                 // the sheet's top edge; the clip is above
+constexpr int kEdge = 6;                                 // the board under the sheet
+constexpr int kPaperR = kW - kEdge, kPaperB = kH - kEdge;
+constexpr int kPad = 32, kRight = kPaperR - kPad;        // content edges
+constexpr int kClipW = 180, kClipH = 36;
+constexpr int kRowH = 52;
+// Columns.
+constexpr int kNameX = kPad + 26, kSiteX = 500, kSiteW = 190, kPlayersX = 700, kPlayersW = 86, kPingX = 796;
+// The add row.
+constexpr int kAddY = kPaperB - 114, kAddH = 42, kFieldW = 300;
 
 enum class MsgKind { Info, Good, Warn, Bad };
 
@@ -95,9 +106,12 @@ struct Hit {
 std::vector<Hit> g_hits;
 
 struct Fonts {
-    HFONT title = nullptr, name = nullptr, body = nullptr, caption = nullptr, button = nullptr;
+    HFONT title = nullptr, name = nullptr, body = nullptr, caption = nullptr, button = nullptr, type = nullptr,
+          typeSmall = nullptr, edit = nullptr;
     double scale = 0;
 } g_fonts;
+
+ULONG_PTR g_gdiplus = 0;
 
 // ---- helpers ----
 std::wstring W(const std::string& s) {
@@ -334,26 +348,29 @@ void OnAdded(AddResult* r) {
 // ---- layout and painting ----
 void MakeFonts() {
     if (g_fonts.scale == g_scale) return;
-    for (HFONT f : {g_fonts.title, g_fonts.name, g_fonts.body, g_fonts.caption, g_fonts.button})
+    for (HFONT f : {g_fonts.title, g_fonts.name, g_fonts.body, g_fonts.caption, g_fonts.button, g_fonts.type,
+                    g_fonts.typeSmall, g_fonts.edit})
         if (f) DeleteObject(f);
-    auto mk = [](int px, int weight) {
-        return CreateFontW(-S(px), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    };
-    g_fonts.title = mk(28, FW_BOLD);
-    g_fonts.name = mk(18, FW_SEMIBOLD);
-    g_fonts.body = mk(16, FW_NORMAL);
-    g_fonts.caption = mk(13, FW_SEMIBOLD);
-    g_fonts.button = mk(16, FW_SEMIBOLD);
+    g_fonts.title = MakeFont(Face::Head, S(34));
+    g_fonts.name = MakeFont(Face::Head, S(19));
+    g_fonts.body = MakeFont(Face::Body, S(15));
+    g_fonts.caption = MakeFont(Face::Body, S(12));
+    g_fonts.button = MakeFont(Face::Head, S(15));
+    g_fonts.type = MakeFont(Face::Type, S(16));
+    g_fonts.typeSmall = MakeFont(Face::Type, S(14));
+    g_fonts.edit = MakeFont(Face::Type, S(17));
     g_fonts.scale = g_scale;
-    if (g_edit) SendMessageW(g_edit, WM_SETFONT, WPARAM(g_fonts.body), TRUE);
+    if (g_edit) SendMessageW(g_edit, WM_SETFONT, WPARAM(g_fonts.edit), TRUE);
 }
 
 RECT R(int x, int y, int w, int h) { return RECT{S(x), S(y), S(x + w), S(y + h)}; }
 
 // Row area, in logical units.
-constexpr int kListTop = 104;
-int ListBottom() { return kH - 150; }
+constexpr int kListTop = 164;
+int ListBottom() { return kPaperB - 160; }
 int VisibleRows() { return std::max(1, (ListBottom() - kListTop) / kRowH); }
+
+RECT ClipRect() { return R((kPaperR - kClipW) / 2, 0, kClipW, kClipH); }
 
 void Position() {
     HWND game = GameWindow();
@@ -384,58 +401,150 @@ void Position() {
     if (!placed || cur.left != x || cur.top != y || cur.right - cur.left != w || cur.bottom - cur.top != h) {
         placed = true;
         SetWindowPos(g_wnd, nullptr, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-        HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, S(18), S(18));
+        // The window's shape: the sheet, the board under it, and the clip above it.
+        HRGN rgn = CreateRectRgn(0, S(kTop), S(kPaperR), S(kPaperB));
+        HRGN board = CreateRectRgn(S(kEdge), S(kTop + kEdge), w, h);
+        RECT c = ClipRect();
+        HRGN clip = CreateRoundRectRgn(c.left, c.top, c.right + 1, c.bottom + 1, S(12), S(12));
+        CombineRgn(rgn, rgn, board, RGN_OR);
+        CombineRgn(rgn, rgn, clip, RGN_OR);
+        DeleteObject(board);
+        DeleteObject(clip);
         SetWindowRgn(g_wnd, rgn, TRUE);
-        RECT er = R(kPad + 6, kH - 97, 308, 22);
+        RECT er = R(kPad + 10, kAddY + 9, kFieldW - 20, kAddH - 18);
         SetWindowPos(g_edit, nullptr, er.left, er.top, er.right - er.left, er.bottom - er.top, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(g_wnd, nullptr, FALSE);
     }
 }
 
-void Fill(HDC dc, const RECT& r, COLORREF c) {
-    HBRUSH b = CreateSolidBrush(c);
-    FillRect(dc, &r, b);
-    DeleteObject(b);
-}
+// ---- drawing ----
+Gdiplus::Color GC(COLORREF c) { return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
 
-void RoundBox(HDC dc, const RECT& r, COLORREF fill, COLORREF edge, int radius, int penW = 1) {
-    HBRUSH b = CreateSolidBrush(fill);
-    HPEN p = CreatePen(PS_SOLID, penW, edge);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
-    DeleteObject(p);
-}
+float SF(double v) { return float(v * g_scale); }
 
-void Text(HDC dc, const std::string& s, RECT r, HFONT f, COLORREF c, UINT flags = DT_LEFT) {
+void Text(HDC dc, const std::string& s, RECT r, HFONT f, COLORREF c, UINT flags = DT_LEFT, int spacing = 0) {
     SelectObject(dc, f);
     SetTextColor(dc, c);
+    SetTextCharacterExtra(dc, spacing);
     std::wstring w = W(s);
     DrawTextW(dc, w.c_str(), int(w.size()), &r, flags | DT_NOPREFIX | DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER);
+    SetTextCharacterExtra(dc, 0);
 }
 
-void Dot(HDC dc, int cx, int cy, int rad, COLORREF c) {
-    HBRUSH b = CreateSolidBrush(c);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
+int TextWidth(HDC dc, const std::string& s, HFONT f) {
+    SelectObject(dc, f);
+    std::wstring w = W(s);
+    SIZE sz{};
+    GetTextExtentPoint32W(dc, w.c_str(), int(w.size()), &sz);
+    return sz.cx;
 }
 
+std::string Upper(const std::string& s) {
+    std::wstring w = W(s);
+    if (!w.empty()) CharUpperBuffW(w.data(), DWORD(w.size()));
+    return U(w);
+}
+
+// Small capitals, spaced out: the game's labels ("SAVED AUTOMATICALLY", "SITE"). DrawText lays
+// a line out without the spacing and then draws it with it, which cut the last letter off a
+// right-aligned label, so labels go through TextOut, whose own alignment counts the spacing.
+void Caps(HDC dc, const std::string& s, RECT r, COLORREF c = kMuted, UINT flags = DT_LEFT) {
+    SelectObject(dc, g_fonts.caption);
+    SetTextColor(dc, c);
+    SetTextCharacterExtra(dc, std::max(1, S(1.2)));
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    bool right = (flags & DT_RIGHT) != 0;
+    UINT oldAlign = SetTextAlign(dc, (right ? TA_RIGHT : TA_LEFT) | TA_TOP | TA_NOUPDATECP);
+    std::wstring w = W(s);
+    TextOutW(dc, right ? r.right : r.left, r.top + (r.bottom - r.top - tm.tmHeight) / 2, w.c_str(), int(w.size()));
+    SetTextAlign(dc, oldAlign);
+    SetTextCharacterExtra(dc, 0);
+}
+
+// A rectangle's outline, `pen` pixels thick inside it, with square corners like the game's.
+void Frame(HDC dc, const RECT& r, COLORREF c, int pen) {
+    Fill(dc, RECT{r.left, r.top, r.right, r.top + pen}, c);
+    Fill(dc, RECT{r.left, r.bottom - pen, r.right, r.bottom}, c);
+    Fill(dc, RECT{r.left, r.top, r.left + pen, r.bottom}, c);
+    Fill(dc, RECT{r.right - pen, r.top, r.right, r.bottom}, c);
+}
+
+int Pen() { return std::max(2, S(2.5)); }
+
+// A dotted leader, like the settings sheet's between a label and its control.
+void Leader(HDC dc, int x0, int x1, int y) {
+    int step = std::max(3, S(4)), dot = std::max(1, S(1.4));
+    for (int x = S(x0); x + dot <= S(x1); x += step) Fill(dc, RECT{x, S(y), x + dot, S(y) + dot}, kFaint);
+}
+
+// The red pencil ring the start screen puts round the chosen site: a little more than one turn,
+// tilted, not quite round, so its ends pass each other. `seed` keeps each row's ring the same.
+void PencilRing(Gdiplus::Graphics* g, const RECT& r, int seed) {
+    if (!g) return;
+    constexpr int kPoints = 30;
+    constexpr double kPi = 3.14159265358979;
+    double cx = (r.left + r.right) / 2.0, cy = (r.top + r.bottom) / 2.0;
+    double a = (r.right - r.left) / 2.0, b = (r.bottom - r.top) / 2.0;
+    double tilt = -0.04 + 0.015 * (seed % 3), phase = 0.9 * seed;
+    Gdiplus::PointF pts[kPoints + 1];
+    for (int i = 0; i <= kPoints; ++i) {
+        double t = double(i) / kPoints;
+        double th = 3.75 + t * 2 * kPi * 1.08;
+        double k = (0.97 + 0.07 * t) * (1 + 0.025 * std::sin(3 * th + phase));
+        double x = a * k * std::cos(th), y = b * k * std::sin(th);
+        pts[i] = {float(cx + x * std::cos(tilt) - y * std::sin(tilt)), float(cy + x * std::sin(tilt) + y * std::cos(tilt))};
+    }
+    Gdiplus::Pen pen(GC(kRed), std::max(1.5f, SF(2.2)));
+    pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    g->DrawCurve(&pen, pts, kPoints + 1, 0.5f);
+}
+
+// The settings sheet's close mark: a red cross.
+void Cross(Gdiplus::Graphics* g, const RECT& r, COLORREF c) {
+    if (!g) return;
+    float in = SF(8);
+    Gdiplus::Pen pen(GC(c), std::max(2.f, SF(3.2)));
+    pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+    float l = r.left + in, t = r.top + in, rr = r.right - in, b = r.bottom - in;
+    g->DrawLine(&pen, l, t, rr, b);
+    g->DrawLine(&pen, rr, t, l, b);
+}
+
+void Dot(Gdiplus::Graphics* g, double cx, double cy, double rad, COLORREF c) {
+    if (!g) return;
+    Gdiplus::SolidBrush brush(GC(c));
+    g->FillEllipse(&brush, float(cx - rad), float(cy - rad), float(2 * rad), float(2 * rad));
+}
+
+void RoundFill(Gdiplus::Graphics* g, const RECT& r, float rad, COLORREF c) {
+    if (!g) return;
+    Gdiplus::GraphicsPath path;
+    float l = float(r.left), t = float(r.top), w = float(r.right - r.left), h = float(r.bottom - r.top), d = 2 * rad;
+    path.AddArc(l, t, d, d, 180, 90);
+    path.AddArc(l + w - d, t, d, d, 270, 90);
+    path.AddArc(l + w - d, t + h - d, d, d, 0, 90);
+    path.AddArc(l, t + h - d, d, d, 90, 90);
+    path.CloseFigure();
+    Gdiplus::SolidBrush brush(GC(c));
+    g->FillPath(&brush, &path);
+}
+
+// The game's buttons: capitals in a heavy ink frame; the main one is filled with ink.
 void Button(HDC dc, int id, RECT r, const char* label, bool primary, bool enabled) {
     bool hover = enabled && g_hover == id;
-    COLORREF fill = primary ? (hover ? RGB(236, 184, 94) : kAmber) : (hover ? kButtonHover : kButton);
-    COLORREF edge = primary ? kAmber : (hover ? kAmber : kLine);
-    COLORREF text = primary ? RGB(28, 22, 12) : kText;
+    COLORREF edge = kInk, text = kInk;
     if (!enabled) {
-        fill = kButton;
-        edge = kLine;
-        text = RGB(96, 90, 80);
+        edge = text = kFaint;
+    } else if (primary) {
+        Fill(dc, r, hover ? kInkHover : kInk);
+        edge = hover ? kInkHover : kInk;
+        text = kPaperTop;
+    } else if (hover) {
+        Fill(dc, r, kShade);
     }
-    RoundBox(dc, r, fill, edge, S(10));
+    Frame(dc, r, edge, Pen());
     Text(dc, label, r, g_fonts.button, text, DT_CENTER);
     if (enabled) g_hits.push_back({r, id});
 }
@@ -449,35 +558,45 @@ void Paint(HDC dc, const RECT& rc) {
     }
     if (g_sel >= int(list.size())) g_sel = int(list.size()) - 1;
     SetBkMode(dc, TRANSPARENT);
-    Fill(dc, rc, kBg);
-    HGDIOBJ op = SelectObject(dc, CreatePen(PS_SOLID, std::max(1, S(2)), kPanelEdge));
-    HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    RoundRect(dc, rc.left + 1, rc.top + 1, rc.right - 1, rc.bottom - 1, S(18), S(18));
-    SelectObject(dc, ob);
-    DeleteObject(SelectObject(dc, op));
+    // Without GDI+ (it did not start) the marks are left out and the rest still draws.
+    std::optional<Gdiplus::Graphics> gfx;
+    if (g_gdiplus) {
+        gfx.emplace(dc);
+        gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        gfx->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    }
+    Gdiplus::Graphics* g = gfx ? &*gfx : nullptr;
 
-    // Header.
-    Text(dc, "SERVERS", R(kPad, 14, 300, 40), g_fonts.title, kAmber);
-    std::string sub = g_refreshing ? "asking servers..." : std::to_string(list.size()) + (list.size() == 1 ? " server" : " servers");
-    Text(dc, sub, R(kPad + 150, 20, 260, 32), g_fonts.body, kMuted);
-    Text(dc, g_cfg.keyName + " or Esc to close", R(kW - kPad - 300, 20, 250, 32), g_fonts.body, kMuted, DT_RIGHT);
-    RECT xr = R(kW - kPad - 36, 18, 36, 36);
-    if (g_hover == kClose) RoundBox(dc, xr, kButtonHover, kLine, S(8));
-    Text(dc, "\xC3\x97", xr, g_fonts.title, g_hover == kClose ? kText : kMuted, DT_CENTER);  // U+00D7
+    // The board, the sheet, and the clip holding it.
+    Fill(dc, rc, kBoard);
+    RECT sheet = R(0, kTop, kPaperR, kPaperB - kTop);
+    Paper(dc, sheet, kPaperTop, kPaperBottom, kPaperRule, std::max(6, S(12)));
+    Frame(dc, sheet, kFaint, 1);
+    RECT clip = ClipRect();
+    RoundFill(g, clip, SF(6), kClipEdge);
+    RECT body{clip.left + S(2), clip.top + S(2), clip.right - S(2), clip.bottom - S(4)};
+    RoundFill(g, body, SF(5), kClip);
+    RECT slot = R((kPaperR - kClipW) / 2 + 22, 10, kClipW - 44, 8);
+    RoundFill(g, slot, SF(4), kClipSlot);
+
+    // Header: the title, the count and the close cross over a heavy rule, like the site register.
+    Text(dc, "SERVER REGISTER", R(kPad, 44, 460, 44), g_fonts.title, kInk, DT_LEFT, std::max(0, S(0.5)));
+    std::string count = std::to_string(list.size()) + (list.size() == 1 ? " SERVER" : " SERVERS");
+    Caps(dc, count, R(kRight - 260, 52, 204, 30), kMuted, DT_RIGHT);
+    RECT xr = R(kRight - 32, 50, 32, 32);
+    if (g_hover == kClose) Frame(dc, xr, kInk, Pen());
+    Cross(g, xr, kRed);
     g_hits.push_back({xr, kClose});
-    Fill(dc, R(kPad, 64, kW - 2 * kPad, 1), kLine);
+    Fill(dc, R(kPad, 92, kRight - kPad, 3), kInk);
+    Caps(dc, g_cfg.keyName + " OR ESC TO CLOSE", R(kPad, 100, 400, 20));
+    if (g_refreshing) Caps(dc, "ASKING SERVERS...", R(kRight - 300, 100, 300, 20), kMuted, DT_RIGHT);
 
     // Column heads.
-    struct Col {
-        const char* name;
-        int x, w;
-        UINT align;
-    };
-    const Col cols[] = {{"SERVER", kPad + 34, 360, DT_LEFT},
-                        {"SITE", 440, 210, DT_LEFT},
-                        {"PLAYERS", 660, 90, DT_RIGHT},
-                        {"PING", 760, kW - kPad - 760, DT_RIGHT}};
-    for (auto& c : cols) Text(dc, c.name, R(c.x, 74, c.w, 24), g_fonts.caption, kMuted, c.align);
+    Caps(dc, "SERVER", R(kNameX, 134, 200, 20));
+    Caps(dc, "SITE", R(kSiteX, 134, kSiteW, 20));
+    Caps(dc, "PLAYERS", R(kPlayersX, 134, kPlayersW, 20), kMuted, DT_RIGHT);
+    Caps(dc, "PING", R(kPingX, 134, kRight - kPingX, 20), kMuted, DT_RIGHT);
+    Fill(dc, R(kPad, 158, kRight - kPad, 1), kFaint);
 
     // Rows.
     int vis = VisibleRows();
@@ -486,65 +605,72 @@ void Paint(HDC dc, const RECT& rc) {
         if (g_sel < g_scroll) g_scroll = g_sel;
         if (g_sel >= g_scroll + vis) g_scroll = g_sel - vis + 1;
     }
-    HRGN clip = CreateRectRgn(S(kPad), S(kListTop), S(kW - kPad), S(ListBottom()));
-    SelectClipRgn(dc, clip);
+    RECT listArea = R(kPad - 12, kListTop, kRight - kPad + 24, ListBottom() - kListTop);
+    HRGN clipRgn = CreateRectRgnIndirect(&listArea);
+    SelectClipRgn(dc, clipRgn);
+    if (g) g->SetClip(Gdiplus::Rect(listArea.left, listArea.top, listArea.right - listArea.left, listArea.bottom - listArea.top));
     if (list.empty()) {
-        Text(dc, "No servers yet.", R(kPad, kListTop + 30, kW - 2 * kPad, 30), g_fonts.name, kText, DT_CENTER);
-        Text(dc, "Type a server's address (host:port) or its server ID below, then press Add.",
-             R(kPad, kListTop + 62, kW - 2 * kPad, 26), g_fonts.body, kMuted, DT_CENTER);
+        Text(dc, "NO SERVERS YET", R(kPad, kListTop + 40, kRight - kPad, 30), g_fonts.name, kInk, DT_CENTER);
+        Text(dc, "Type a server's address (host:port) or its server ID below, then press ADD.",
+             R(kPad, kListTop + 74, kRight - kPad, 26), g_fonts.body, kMuted, DT_CENTER);
     }
+    constexpr int kNameMax = kSiteX - kNameX - 24;
     for (int i = g_scroll; i < int(list.size()) && i < g_scroll + vis; ++i) {
         auto& s = list[std::size_t(i)];
-        int y = kListTop + (i - g_scroll) * kRowH;
-        RECT row = R(kPad, y, kW - 2 * kPad, kRowH - 4);
-        if (i == g_sel) {
-            RoundBox(dc, row, kRowSel, kRowSel, S(8));
-            Fill(dc, R(kPad, y + 8, 3, kRowH - 20), kAmber);
-        } else if (g_hover == kRow0 + i) {
-            RoundBox(dc, row, kRowHover, kRowHover, S(8));
-        }
+        int y = kListTop + 4 + (i - g_scroll) * kRowH;
+        RECT row = R(kPad - 8, y, kRight - kPad + 16, kRowH - 4);
+        bool selected = i == g_sel;
+        if (g_hover == kRow0 + i && !selected) Fill(dc, row, kShade);
         g_hits.push_back({row, kRow0 + i});
-        COLORREF dot = s.answered ? (s.hosting ? kGood : kAmber) : (s.status == "address not found" ? kBad : kMuted);
-        Dot(dc, S(kPad + 18), S(y + 17), std::max(3, S(5)), dot);
-        Text(dc, DisplayName(s), R(kPad + 34, y + 4, 360, 26), g_fonts.name, kText);
+
+        COLORREF dot = s.answered ? (s.hosting ? kGreen : kOchre) : (s.status == "address not found" ? kRed : kFaint);
+        Dot(g, S(kPad + 10) + 0.5, S(y + 17) + 0.5, std::max(3.0, 5.0 * g_scale), dot);
+        std::string name = Upper(DisplayName(s));
+        int nameW = std::min(int(std::lround(TextWidth(dc, name, g_fonts.name) / g_scale)), kNameMax);
+        Text(dc, name, R(kNameX, y + 4, kNameMax, 26), g_fonts.name, selected ? kRed : kInk);
+        if (kNameX + nameW + 30 < kSiteX - 12) Leader(dc, kNameX + nameW + 30, kSiteX - 12, y + 22);
+        if (selected) PencilRing(g, R(kNameX - 9, y - 1, nameW + 30, 35), i);
         std::string second = s.address + "  \xC2\xB7  " + s.status;  // U+00B7
-        Text(dc, second, R(kPad + 34, y + 26, 360, 20), g_fonts.body, kMuted);
+        Text(dc, second, R(kNameX, y + 29, kSiteX - kNameX - 10, 18), g_fonts.typeSmall, kMuted);
         if (s.answered) {
-            Text(dc, s.site, R(440, y + 4, 210, 26), g_fonts.body, kText);
-            Text(dc, std::to_string(s.players) + " / " + std::to_string(s.cap), R(660, y + 4, 90, 26), g_fonts.body,
-                 s.players >= s.cap && s.cap > 0 ? kAmber : kText, DT_RIGHT);
-            Text(dc, std::to_string(s.pingMs) + " ms", R(760, y + 4, kW - kPad - 760, 26), g_fonts.body,
-                 s.pingMs > 150 ? kAmber : kText, DT_RIGHT);
+            Text(dc, s.site, R(kSiteX, y + 4, kSiteW, 26), g_fonts.type, kInk);
+            Text(dc, std::to_string(s.players) + " / " + std::to_string(s.cap), R(kPlayersX, y + 4, kPlayersW, 26),
+                 g_fonts.type, s.players >= s.cap && s.cap > 0 ? kRed : kInk, DT_RIGHT);
+            Text(dc, std::to_string(s.pingMs) + " ms", R(kPingX, y + 4, kRight - kPingX, 26), g_fonts.type,
+                 s.pingMs > 150 ? kOchre : kInk, DT_RIGHT);
         }
     }
+    if (g) g->ResetClip();
     SelectClipRgn(dc, nullptr);
-    DeleteObject(clip);
-    if (int(list.size()) > vis) {  // scroll bar
+    DeleteObject(clipRgn);
+    if (int(list.size()) > vis) {  // scroll bar, at the sheet's edge like the settings sheet's
         int track = ListBottom() - kListTop;
         int th = std::max(24, track * vis / int(list.size()));
         int ty = kListTop + (track - th) * g_scroll / std::max(1, int(list.size()) - vis);
-        RoundBox(dc, R(kW - kPad - 4, ty, 4, th), kLine, kLine, S(4));
+        Fill(dc, R(kPaperR - 14, ty, 6, th), kInk);
     }
-    Fill(dc, R(kPad, ListBottom() + 6, kW - 2 * kPad, 1), kLine);
+    Fill(dc, R(kPad, ListBottom() + 6, kRight - kPad, 1), kFaint);
 
     // Add box and buttons.
-    Text(dc, "ADD A SERVER: ADDRESS (HOST:PORT) OR SERVER ID", R(kPad, kH - 132, 420, 24), g_fonts.caption, kMuted);
-    RoundBox(dc, R(kPad - 4, kH - 106, 324, 40), kField, GetFocus() == g_edit ? kAmber : kLine, S(8));
-    Button(dc, kAdd, R(kPad + 330, kH - 106, 80, 40), "Add", false, true);
+    Caps(dc, "ADD A SERVER: ADDRESS (HOST:PORT) OR SERVER ID", R(kPad, kAddY - 28, 480, 20));
+    RECT field = R(kPad, kAddY, kFieldW, kAddH);
+    Fill(dc, field, kPaperField);
+    Frame(dc, field, GetFocus() == g_edit ? kInk : kMuted, Pen());
+    Button(dc, kAdd, R(kPad + kFieldW + 10, kAddY, 86, kAddH), "ADD", false, true);
     bool sel = g_sel >= 0;
-    int bx = kW - kPad;
+    int bx = kRight;
     bx -= 120;
-    Button(dc, kJoin, R(bx, kH - 106, 120, 40), "JOIN", true, sel);
-    bx -= 98;
-    Button(dc, kCopy, R(bx, kH - 106, 90, 40), "Copy ID", false, sel);
-    bx -= 98;
-    Button(dc, kRefresh, R(bx, kH - 106, 90, 40), "Refresh", false, !g_refreshing && !list.empty());
-    bx -= 98;
-    Button(dc, kRemove, R(bx, kH - 106, 90, 40), "Remove", false, sel);
+    Button(dc, kJoin, R(bx, kAddY, 120, kAddH), "JOIN", true, sel);
+    bx -= 104;
+    Button(dc, kCopy, R(bx, kAddY, 96, kAddH), "COPY ID", false, sel);
+    bx -= 104;
+    Button(dc, kRefresh, R(bx, kAddY, 96, kAddH), "REFRESH", false, !g_refreshing && !list.empty());
+    bx -= 104;
+    Button(dc, kRemove, R(bx, kAddY, 96, kAddH), "REMOVE", false, sel);
 
     // Message line.
     std::string msg = g_msg;
-    COLORREF mc = g_msgKind == MsgKind::Good ? kGood : g_msgKind == MsgKind::Warn ? kAmber : g_msgKind == MsgKind::Bad ? kBad : kMuted;
+    COLORREF mc = g_msgKind == MsgKind::Good ? kGreen : g_msgKind == MsgKind::Warn ? kOchre : g_msgKind == MsgKind::Bad ? kRed : kMuted;
     if (msg.empty()) {
         mc = kMuted;
         msg = "Double-click a server or press JOIN. Join from the main menu; joining from inside a site does not work.";
@@ -552,7 +678,7 @@ void Paint(HDC dc, const RECT& rc) {
     SelectObject(dc, g_fonts.body);
     SetTextColor(dc, mc);
     std::wstring wm = W(msg);
-    RECT mr = R(kPad, kH - 58, kW - 2 * kPad, 44);
+    RECT mr = R(kPad, kAddY + kAddH + 14, kRight - kPad, 44);
     DrawTextW(dc, wm.c_str(), int(wm.size()), &mr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 
@@ -715,7 +841,7 @@ LRESULT CALLBACK EditProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    static HBRUSH fieldBrush = CreateSolidBrush(kField);
+    static HBRUSH fieldBrush = CreateSolidBrush(kPaperField);
     switch (msg) {
         case WM_CREATE: {
             g_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 10, 10, w,
@@ -728,8 +854,8 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_CTLCOLOREDIT: {
             HDC dc = HDC(wp);
-            SetTextColor(dc, kText);
-            SetBkColor(dc, kField);
+            SetTextColor(dc, kInk);
+            SetBkColor(dc, kPaperField);
             return LRESULT(fieldBrush);
         }
         case WM_ERASEBKGND: return 1;
@@ -848,6 +974,10 @@ void Thread() {
         g_list = std::move(list);
         if (!g_list.empty()) g_sel = 0;
     }
+    LoadFonts();
+    Gdiplus::GdiplusStartupInput gdiplusInput;
+    if (Gdiplus::GdiplusStartup(&g_gdiplus, &gdiplusInput, nullptr) != Gdiplus::Ok)
+        g_gdiplus = 0, DT_WARN("browser: GDI+ did not start; the panel draws without its pencil marks");
     WNDCLASSW wc{};
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = Proc;
@@ -870,6 +1000,8 @@ void Thread() {
     }
     DestroyWindow(g_wnd);
     g_wnd = nullptr;
+    if (g_gdiplus) Gdiplus::GdiplusShutdown(g_gdiplus);
+    g_gdiplus = 0;
 }
 
 }  // namespace
