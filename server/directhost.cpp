@@ -28,10 +28,13 @@ namespace dt::srv {
 
 namespace {
 
-// mov [rsp+0x78],rdi; mov byte [rsp+..],0; mov [rsp+..],r11; call <window loop>; mov rcx,rdi; mov esi,eax
+// Build 27184849 (main 0x141b4ba6c calls the window loop 0x1407d58f0; same arguments as 27140130):
+//   mov [rsp+..],r8; xor r8d,r8d; mov byte [rsp+..],0; mov byte [rsp+..],0; call <window loop>;
+//   mov rcx,rbp; mov [rsp+..],eax
+// Build 27140130 matched "48 89 7C 24 78 C6 84 24 ?? ?? 00 00 00 4C 89 9C 24 ?? ?? 00 00 E8" + 21.
 constexpr const char* kCallSig =
-    "48 89 7C 24 78 C6 84 24 ?? ?? 00 00 00 4C 89 9C 24 ?? ?? 00 00 E8 ?? ?? ?? ?? 48 89 F9 89 C6";
-constexpr int kCallOffset = 21;
+    "4C 89 84 24 ?? ?? 00 00 45 31 C0 C6 84 24 ?? ?? 00 00 00 C6 84 24 ?? ?? 00 00 00 E8 ?? ?? ?? ?? 48 89 E9 89 84 24";
+constexpr int kCallOffset = 27;
 
 // libstdc++ (MinGW) std::string: pointer, length, then a 16-byte buffer for short strings or the
 // capacity. The game frees a long string with the CRT's free, so it must come from its malloc.

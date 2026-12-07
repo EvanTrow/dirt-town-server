@@ -19,8 +19,10 @@ namespace {
 //   lea rax,[rsp+0x250]; mov [rsp+0x70],rax; cmp r8d,3; jg <"a joiner is turned away, the
 //   session holds %d players">
 // The game turns a joiner away when the count already exceeds 3: four seats with the host's.
-constexpr const char* kCapSig = "48 8D 84 24 ?? ?? 00 00 48 89 44 24 ?? 41 83 F8 03 0F 8F ?? ?? ?? ??";
-constexpr int kCapImmOffset = 16;
+// Build 27184849 at 0x140b9487a: lea r15,[rsp+0x250]; cmp r8d,3; jg <the same message>.
+// Build 27140130 matched "48 8D 84 24 ?? ?? 00 00 48 89 44 24 ?? 41 83 F8 03 0F 8F" + 16.
+constexpr const char* kCapSig = "4C 8D BC 24 ?? ?? 00 00 41 83 F8 03 0F 8F ?? ?? ?? ??";
+constexpr int kCapImmOffset = 11;
 constexpr int kGameCap = 4;
 constexpr int kMaxCap = 8;  // the link mask is 8 bits ("linked 0x%02x"); arrays past 8 are unproven
 

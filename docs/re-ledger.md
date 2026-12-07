@@ -35,6 +35,8 @@ The shim's server-side `ConnectP2P` returns a fake handle, then reports `Problem
 
 ## Q4 CLI release gate: answered; the shim hosts through the window loop's own arguments
 
+**Build 27184849:** `main`'s call into the window loop moved to `0x141b4ba6c` (window loop `0x1407d58f0`, followed by the `exit: code %d` log). It passes the same arguments: `rcx` site string, `rdx` options at `rsp+0x410`, `[rsp+0x20]` fresh, `[rsp+0x28]` save string. The signature is now `4C 89 84 24 ?? ?? 00 00 45 31 C0 C6 84 24 ?? ?? 00 00 00 C6 84 24 ?? ?? 00 00 00 E8 ?? ?? ?? ?? 48 89 E9 89 84 24` + 27 (1 match). The addresses below are build 27140130's.
+
 - **`main`:** `0x141ad0d00`, signature `41 57 41 56 41 55 41 54 55 57 56 53 48 81 EC 58 09 00 00 C5 F8 11 B4 24 40 09 00 00 41 89 CC`. The first 19 bytes alone match 4 functions.
   - Arguments are compared by length and 8-byte immediates: `--version` (9), `+connect` (8, followed by an argument stored at `rsp+0x4f8`) and `+connect_lobby` (14, its number stored at `rsp+0x518`).
   - Any other argument logs the release message at `0x141ad1354` and exits with code 2.
@@ -106,6 +108,7 @@ Leads: `--load-save` and `restart: relaunching %s` in `main` (`0x141ad3c26`, `0x
   ```
 
 - **Patch:** write `cap - 1` into the byte at signature + 16. The signature is `48 8D 84 24 ?? ?? 00 00 48 89 44 24 ?? 41 83 F8 03 0F 8F ?? ?? ?? ??` (1 match). It was applied and verified in the smoke test.
+- **Build 27184849:** the site moved to `0x140b9487a` and the `lea` now loads `r15` with no store after it: `4C 8D BC 24 ?? ?? 00 00 41 83 F8 03 0F 8F ?? ?? ?? ??` (1 match), the byte at + 11. The jump still goes to the same message with `edx = 4`.
 - **Ceiling:** the link mask is 8 bits (`linked 0x%02x`). Per-player arrays sized 4 have not been ruled out, so caps above 4 are experimental.
 
 ## Q8 Client UI and the join call: the join is answered; ImGui is not needed
@@ -204,6 +207,10 @@ Read from the manager's v1.1 source (Nexus mod 54), 2026-12-06. The manager's GU
 - **Open:** the December builds' profiles, and vehicle mods with `[[catalog]]` rows, which patch more of the exe.
 
 ## Q12 The site, as the site map reads it: answered for Flower Hill
+
+**Build 27184849: refreshed 2026-12-07** by matching each place the old build uses an offset (the code around it, its own offsets and addresses masked) in the new build, and by diffing the functions named below instruction by instruction. The pump call is now `0x1407cf204` into the pump `0x140b9d390`, with G in `rbx`: `E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? 04 00 48 89 DA E8 ?? ?? ?? ?? E9`, the call at + 16 (1 match). The session's players vector moved to `session+0x1440`; the shim still reads it from the pump. G's offsets moved: machines `0x14ee0`, first walker `0x14e10`, controlled `0x152ec`, control mode `0x152f0`, local slot `0x153b4`, owner slots `0x153b8`, state records `0x153d0`, remote `0x154d8`, driver `0x15668`, physics `0x48c0`, surface `0x3850`, grid `0x38ec`/`0x38f0`, cell `0x38fc`, origin `0x390c`/`0x3910`, water depth `0x39f0`, water edits (map `0x3a08`) first node `0x3a18` and count `0x3a20`, sea `0x7770`/`0x7774`, trees `0x10860`, tree count `0x16920`, species `0x10728`, rocks `0x23178`, rock bodies `0x11938`. Materials stay at `0x3090`, 0x170 bytes each with the no-grass byte still at + 0x48, but the site map colour moved from + 0x148 to + 0x14c (r, g, b at + 0x14c, + 0x150, + 0x154 wherever the game reads it). Unchanged: the surface's own fields (its accessors are byte-identical), the tree, rock, rock-body and species records, the machine name and stowed byte, the save-state vtable slot `0x190` (all 14 call sites), the player record's slot and name, the body reader and the rock hulls. The addresses below are build 27140130's.
+
+Since shim 0.2.3 the shim finds the fields listed in `tools/re/maplocators.py` (`FIELDS`) in the running game at start-up, from code that uses them, so an update that only moves them needs no refresh. The locators were picked to match once in both builds and read each build's value.
 
 Read 2026-12-06 with REA's Ghidra (12.2, now on JDK 25) and a probe in the shim (`map probe`), on a local server hosting Flower Hill. `server/worldmap.cpp` holds the code. G is the game object.
 

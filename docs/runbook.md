@@ -91,7 +91,13 @@ On the local copy from step 1, with `[host] site` set so it hosts on its own:
 
 In Docker the manager runs the map on port 8090; publish it with `-p 8090:8090` (compose does this). `DT_MAP=0` turns the page off (the manager logs `[map] off (DT_MAP=0)`). In the container, `dtctl map` (with `DTCTL_PORT` set when `control_port` is not 27017) shows the export and how long each kind of pass took on the game thread.
 
-**After a game update**, the map's signatures are listed by `dtctl patches` as `map`. If it reads `off`, find the session pump call, the visibility pass's call and the rock size function again (ledger Q12) and update `server/worldmap.cpp`. The field offsets in Q12 can move too: `map probe` shows whether the grid, the machines, the trees and the rocks still read as sensible values.
+**After a game update**, the map finds most of what it reads by itself. At start-up the shim looks up each offset it reads in the game's own code, with the locators in `server/worldmap_locators.inc`, and logs `map: located N of M offsets`, plus any that moved. Each of the map's three parts (machines and players, ground, trees and rocks) goes off on its own when one of its offsets is not found, and pauses for a pass when what it reads fails its checks. `dtctl map` and `dtctl patches` say which part is off and why.
+
+When a part stays off, or the hook is not found (`map off: ...`), refresh with `tools/re/maplocators.py` (needs `python -m pip install capstone pefile`), keeping the previous build's `dirttown.exe`:
+
+1. `check --exe <new build>=<new exe>` lists what the shim will and will not find. Run it before deploying a new build, too.
+2. `propose --from <old build>=<old exe> --to <new build>=<new exe>` votes on each field's new value from the places the old build uses it. Small offsets inside records get no vote: diff the functions named in the tool's `FIELDS` (ledger Q12 says what each reads).
+3. Add the new build's values to `FIELDS` (and new `ctx` addresses if those functions moved), run `gen` with both exes, set `kWrittenForBuild` and the written values in `server/worldmap.cpp`, rebuild, and confirm with `map probe`.
 
 ## Recording the autohost script
 
