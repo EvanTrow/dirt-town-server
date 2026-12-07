@@ -39,6 +39,8 @@ On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux
 
 `dtclient.log` in the game folder shows that the mod loaded. To update, copy the new `version.dll` over the old one. To uninstall, delete `version.dll` (and `dtclient.toml`). Steam's "verify files" and game updates leave the file alone, but a reinstall of the game deletes it: copy it again. On Steam Deck or Proton, add the launch option `WINEDLLOVERRIDES="version=n,b" %command%`.
 
+**Versions.** The server and the client mod share one version number (`common/version.h`) and are released together. A server lets in only `dtclient` of its own version. It turns any other client away, and the game shows why ("Removed from the server: this server needs dtclient 0.5.0 and you have 0.4.0. Update the client mod: ..."). Older clients show this too. The browser marks such a server "needs dtclient X" and refuses to join it.
+
 Mods are not supported. The server and every player run the plain game from Steam, on the same version. The game refuses a join when the player's game data differs from the host's ("your game data differs from the host's").
 
 **Joining.** Press **F7** in the game to open the server browser. It draws over the game window, in windowed and borderless play.
@@ -181,6 +183,7 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 | Headless: no screen, no GPU (`[render]`) | Done (ledger Q10). The game's own offscreen mode, its draw calls turned off, 30 frames a second. Mesa's llvmpipe runs the simulation of Flower Hill on about 4 CPU cores and 5 GB of memory, holding 60 ticks a second. Valley, a much bigger site, manages only about 9 ticks a second on the CPU, so big sites need a GPU. A full session with players on llvmpipe has not been played yet. |
 | Web manager (`deploy/manager/`, Docker's default) | Runs and restarts the server; picks the hosted site and save; edits every `dtserver.toml` setting and the game's own settings; saves (download, upload, restore backups); players, bans, console, logs. |
 | Hide the server's player (`hide_server`, console `hide on\|off`) | Done (ledger Q6). The server's figure stays stowed, like a player sitting in a machine. A joining player sees neither the figure nor its name tag. |
+| Leave the server's seat out of a sale's crew (follows `hide_server`) | Done (ledger Q14), not yet tested with a player selling. The server pays a player's sale on the players alone; dtclient shows the same crew on the truck card. Before, a lone player sold as a "crew of 2". |
 | Site map (`[map]`, port 8090) | Works on a local server, on Windows and in Docker under Wine with llvmpipe (ledger Q12, Q13): Flower Hill's ground, 469 trees, 1170 rocks and 6 machines with the game's models, all live every 2 s. Tried with a player joined on Windows: their name tag on foot and on the dozer they drove, and the ground they pushed with it, on the page within about 2 s. Not yet tried on other sites or with more than one player. |
 | Saves | The game saves the hosted site every 5 minutes and as it closes (ledger Q5). `[host] save` picks the save it opens. A console `save` on demand waits on RE. |
 

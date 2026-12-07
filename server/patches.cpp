@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "../common/aob.h"
+#include "../common/crew.h"
 #include "../common/log.h"
 #include "server.h"
 
@@ -62,12 +63,21 @@ constexpr const char* kFrameIntervalSig =
 constexpr int kFrameIntervalDisp = 24;
 constexpr int kFrameIntervalNextIp = 28;
 
+// RE ledger Q14, build 27184849 at 0x140eddb0a, where the host pays for a player's sale. The
+// crew is the n the seller's game sent with it (an argument on the stack), G is in rbx:
+//   mov edx,[rsp+0x190]; lea r8,[rbx+pay]; vmovupd xmm0,xmm7; call <pay>
+// The seller's n counts the server's seat. A jmp to a stub counts the host's own player list
+// instead, less the server's seat, and writes it back so the "sell:" log line shows it too.
+constexpr const char* kPeerSaleSig = "8B 94 24 ?? ?? 00 00 4C 8D 83 ?? ?? ?? ?? C5 F9 10 C7 E8";
+constexpr int kPeerSaleLen = 7;  // the mov the jmp replaces
+
 std::mutex g_mu;
 std::uint8_t* g_capSite = nullptr;
 bool g_offscreen = false;
 int g_cap = kGameCap;
 std::uint8_t* g_hideSite = nullptr;
 bool g_hide = false;
+volatile std::uint8_t* g_crewFlag = nullptr;  // in the stub's page: 1 = the server is not crew
 std::vector<PatchStatus> g_status;
 
 void SetStatus(const std::string& name, bool applied, const std::string& detail) {
@@ -145,6 +155,7 @@ bool PatchSetHide(bool on, std::string* detail) {
         return false;
     }
     g_hide = on;
+    if (g_crewFlag) *g_crewFlag = on ? 1 : 0;
     *detail = on ? "the server's figure stays stowed; players do not see it" : "the server's figure is shown";
     SetStatus("hide_server", on, *detail);
     DT_INFO("patch: hide_server %s", on ? "on" : "off");
@@ -248,6 +259,67 @@ void ApplyNoDraw() {
 }
 }  // namespace
 
+namespace {
+void Put32(std::uint8_t* p, std::int32_t v) { std::memcpy(p, &v, 4); }
+std::int32_t Rel32(const std::uint8_t* from, const void* to) {
+    return std::int32_t(reinterpret_cast<std::intptr_t>(to) - reinterpret_cast<std::intptr_t>(from));
+}
+
+void ApplyCrew() {
+    std::lock_guard lk(g_mu);
+    auto fail = [](const std::string& why) {
+        std::string d = why + " in game build " + std::to_string(Cfg().buildId) + "; the server's seat is paid";
+        SetStatus("crew", false, d);
+        DT_ERROR("patch crew off: %s", d.c_str());
+    };
+    std::string why;
+    auto sell = dt::crew::FindSellSite(&why);
+    if (!sell) return fail(why);
+    auto pat = aob::ParsePattern(kPeerSaleSig);
+    auto hits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *pat, 4);
+    if (hits.size() != 1)
+        return fail("the peer sale signature matched " + std::to_string(hits.size()) + " time(s)");
+    std::uint8_t* site = hits[0];
+    std::int32_t stackCrew;
+    std::memcpy(&stackCrew, site + 3, 4);
+
+    std::uint8_t* mem = aob::AllocNear(site);
+    if (!mem) return fail("no free page near the game's code");
+    std::uint8_t* flag = mem + 0x80;
+    std::uint8_t* p = mem;
+    auto emit = [&](std::initializer_list<std::uint8_t> b) {
+        for (auto x : b) *p++ = x;
+    };
+    std::memcpy(p, site, kPeerSaleLen);  // mov edx,[rsp+n]: the seller's count
+    p += kPeerSaleLen;
+    emit({0x80, 0x3D, 0, 0, 0, 0, 0x00});  // cmp byte [rip+flag],0
+    Put32(p - 5, Rel32(p, flag));
+    emit({0x74, 0x2C});  // je back
+    emit({0x48, 0x8B, 0x83});  // mov rax,[rbx+end]
+    Put32(p, sell->listEnd), p += 4;
+    emit({0x48, 0x2B, 0x83});  // sub rax,[rbx+begin]
+    Put32(p, sell->listBegin), p += 4;
+    emit({0x48, 0xC1, 0xF8, 0x03});              // sar rax,3
+    emit({0x69, 0xC0, 0xCD, 0xCC, 0xCC, 0xCC});  // imul eax,eax,0xcccccccd: entries of 40 bytes
+    emit({0x8D, 0x50, 0xFF});                    // lea edx,[rax-1]: less the server's seat
+    emit({0x83, 0xFA, 0x01, 0x7D, 0x05});        // cmp edx,1; jge store
+    emit({0xBA, 0x01, 0x00, 0x00, 0x00});        // mov edx,1
+    emit({0x89, 0x94, 0x24});                    // store: mov [rsp+n],edx
+    Put32(p, stackCrew), p += 4;
+    emit({0xE9, 0, 0, 0, 0});  // back: jmp to after the mov
+    Put32(p - 4, Rel32(p, site + kPeerSaleLen));
+    *flag = g_hide ? 1 : 0;
+    FlushInstructionCache(GetCurrentProcess(), mem, std::size_t(p - mem));
+
+    std::uint8_t jmp[kPeerSaleLen] = {0xE9, 0, 0, 0, 0, 0x90, 0x90};
+    Put32(jmp + 1, Rel32(site + 5, mem));
+    if (!aob::WriteCode(site, jmp, sizeof jmp)) return fail("VirtualProtect failed");
+    g_crewFlag = flag;
+    SetStatus("crew", true, "while hide_server is on, a sale's crew leaves out the server's seat");
+    DT_INFO("patch: crew on (stub at %p, player list at G+0x%x)", (void*)mem, unsigned(sell->listBegin));
+}
+}  // namespace
+
 void PatchesApply() {
     ApplyOffscreen();
     ApplyNoDraw();
@@ -262,6 +334,7 @@ void PatchesApply() {
         std::lock_guard lk(g_mu);
         SetStatus("player_cap", false, "game default 4; the hidden server takes one seat");
     }
+    ApplyCrew();
     if (Cfg().hideServer) {
         if (!PatchSetHide(true, &detail)) DT_ERROR("patch hide_server off: %s", detail.c_str());
     } else {

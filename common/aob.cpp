@@ -73,6 +73,18 @@ bool WriteCode(void* where, const void* bytes, std::size_t n) {
     return true;
 }
 
+std::uint8_t* AllocNear(void* nearTo) {
+    auto base = reinterpret_cast<std::uintptr_t>(nearTo) & ~std::uintptr_t(0xFFFF);
+    for (std::uintptr_t step = 1; step < 0x6000; ++step)
+        for (int dir : {-1, 1}) {
+            std::uintptr_t a = base + std::uintptr_t(dir) * step * 0x10000;
+            if (auto* mem = static_cast<std::uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(a), 4096,
+                                                                     MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE)))
+                return mem;
+        }
+    return nullptr;
+}
+
 void* FunctionNamingString(const char* text) {
     Region rdata = ModuleSection(nullptr, ".rdata");
     Region code = ModuleSection(nullptr, ".text");

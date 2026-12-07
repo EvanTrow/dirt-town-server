@@ -10,6 +10,8 @@
 #include <map>
 #include <random>
 
+#include "../common/version.h"
+
 #include "../common/info_proto.h"
 #include "../common/toml_lite.h"
 
@@ -131,6 +133,8 @@ void QueryServers(std::vector<ServerEntry>& servers, int timeoutMs) {
         auto& sv = servers[i];
         sv.ep = ResolveAddress(sv.address);
         sv.answered = sv.hosting = false;
+        sv.version.clear();
+        sv.versionOk = true;
         sv.status = sv.ep ? "no answer" : "address not found";
         sv.players = sv.cap = sv.pingMs = -1;
         if (!sv.ep) continue;
@@ -171,7 +175,11 @@ void QueryServers(std::vector<ServerEntry>& servers, int timeoutMs) {
         sv.players = std::atoi(JsonField(json, "players").c_str());
         sv.cap = std::atoi(JsonField(json, "cap").c_str());
         sv.hosting = JsonField(json, "hosting") == "true";
-        sv.status = sv.hosting ? "open" : "starting";
+        sv.version = JsonField(json, "shim");
+        sv.versionOk = sv.version == dt::kVersion;
+        sv.status = !sv.versionOk ? "needs dtclient " + (sv.version.empty() ? std::string("?") : sv.version)
+                    : sv.hosting  ? "open"
+                                  : "starting";
         byNonce.erase(it);
     }
     closesocket(s);

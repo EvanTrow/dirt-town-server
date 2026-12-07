@@ -7,10 +7,11 @@
 
 #include "../common/steam_types.h"
 #include "../common/steamid_codec.h"
+#include "../common/version.h"
 
 namespace dt::srv {
 
-constexpr const char* kShimVersion = "0.2.3";
+constexpr const char* kShimVersion = dt::kVersion;  // common/version.h: the client must match it
 
 struct Config {
     // [server]

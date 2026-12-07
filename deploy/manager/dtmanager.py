@@ -91,7 +91,8 @@ SCHEMA = [
       "Counting the server's own hidden seat: 5 keeps the game's 4 players. More than 5 is experimental "
       "(docs/re-ledger.md Q7).", live="cap", lo=2, hi=8),
     K("server", "hide_server", "bool", True, "Hide the server's own figure",
-      "Keeps the server's player stowed, so nobody sees it or its name tag.", live="hide"),
+      "Keeps the server's player stowed, so nobody sees it or its name tag, and leaves its seat out of "
+      "a sale's crew, so one player is paid as one.", live="hide"),
     K("server", "ban_file", "str", "bans.txt", "Ban file", "Relative to the game folder."),
     K("server", "log_file", "str", "dtserver.log", "Server log", "Relative to the game folder."),
     K("server", "log_max_mb", "int", 20, "Server log size limit (MB)", lo=1, hi=10000),

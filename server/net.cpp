@@ -26,6 +26,7 @@
 
 #include "../common/log.h"
 #include "../common/sidechannel.h"
+#include "../common/version.h"
 #include "server.h"
 
 using namespace dt::steam;
@@ -171,7 +172,19 @@ void HandleFrame(Conn& c, const dt::sc::Frame& f) {
         c.name = f.fields.size() > 0 ? f.fields[0] : "";
         c.modVersion = f.fields.size() > 1 ? f.fields[1] : "";
         DT_INFO("net: connection %u is '%s' (dtclient %s)", c.h, c.name.c_str(), c.modVersion.c_str());
-        SendFrame(c.h, {Type::Welcome, {srv::Cfg().name, g_motd}});
+        if (c.modVersion != dt::kVersion) {
+            // Every dtclient shows a kick's reason, so an older one still tells its player why.
+            std::string reason = "this server needs dtclient " + std::string(dt::kVersion) + " and you have " +
+                                 (c.modVersion.empty() ? std::string("an unknown version") : c.modVersion) + ". ";
+            reason += !c.modVersion.empty() && dt::CompareVersions(c.modVersion, dt::kVersion) < 0
+                          ? "Update the client mod: " + std::string(dt::kReleasesUrl)
+                          : "Install dtclient " + std::string(dt::kVersion) + " from " + dt::kReleasesUrl;
+            DT_INFO("net: turning away connection %u ('%s'): dtclient %s, the server is %s", c.h, c.name.c_str(),
+                    c.modVersion.c_str(), dt::kVersion);
+            srv::NetKick(c.h, reason);
+            return;
+        }
+        SendFrame(c.h, {Type::Welcome, {srv::Cfg().name, g_motd, srv::HideApplied() ? "1" : "0"}});
     } else {
         DT_WARN("net: connection %u sent side-channel frame type %d, ignored", c.h, int(f.type));
     }

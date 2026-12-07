@@ -25,6 +25,7 @@ using std::min;
 #include <gdiplus.h>
 
 #include "../common/log.h"
+#include "../common/version.h"
 #include "look.h"
 #include "serverlist.h"
 #include "toast.h"
@@ -270,6 +271,16 @@ void DoJoin() {
         if (g_refreshing || !s->answered && s->status == "not asked yet")
             return SetMsg("Still looking that server up. Try again in a moment.");
         return SetMsg("That address was not found. Check it, then press Refresh.", MsgKind::Bad);
+    }
+    if (s->answered && !s->versionOk) {
+        if (!s->version.empty() && dt::CompareVersions(s->version, dt::kVersion) > 0)
+            return SetMsg("That server needs dtclient " + s->version + "; you have " + dt::kVersion +
+                              ". Update the client mod: " + dt::kReleasesUrl,
+                          MsgKind::Bad);
+        return SetMsg("That server runs an older dtserver (" + (s->version.empty() ? std::string("?") : s->version) +
+                          ") and lets in only its own dtclient; you have " + dt::kVersion +
+                          ". Ask its owner to update the server.",
+                      MsgKind::Bad);
     }
     if (g_connected > 0)
         return SetMsg("You are on a server already. Leave it (Esc, leave game), then join from the main menu.",
@@ -623,7 +634,7 @@ void Paint(HDC dc, const RECT& rc) {
         if (g_hover == kRow0 + i && !selected) Fill(dc, row, kShade);
         g_hits.push_back({row, kRow0 + i});
 
-        COLORREF dot = s.answered ? (s.hosting ? kGreen : kOchre) : (s.status == "address not found" ? kRed : kFaint);
+        COLORREF dot = s.answered ? (!s.versionOk ? kRed : s.hosting ? kGreen : kOchre) : (s.status == "address not found" ? kRed : kFaint);
         Dot(g, S(kPad + 10) + 0.5, S(y + 17) + 0.5, std::max(3.0, 5.0 * g_scale), dot);
         std::string name = Upper(DisplayName(s));
         int nameW = std::min(int(std::lround(TextWidth(dc, name, g_fonts.name) / g_scale)), kNameMax);

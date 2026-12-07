@@ -22,6 +22,8 @@ struct ServerEntry {
     std::string name, site;
     std::string status = "not asked yet";
     bool answered = false, hosting = false;
+    std::string version;  // the server's dtserver version; it lets in only the same dtclient
+    bool versionOk = true;
     int players = -1, cap = -1, pingMs = -1;
 };
 

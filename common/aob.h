@@ -33,6 +33,10 @@ std::vector<std::uint8_t*> FindAll(Region r, const Pattern& p, std::size_t maxMa
 // Writes bytes into code, flipping page protection and flushing the instruction cache.
 bool WriteCode(void* where, const void* bytes, std::size_t n);
 
+// A fresh executable page within rel32 reach (about 1.5 GB) of `nearTo`, for a jmp-out stub.
+// Null when none is free.
+std::uint8_t* AllocNear(void* nearTo);
+
 // The function in the exe that names a string: finds the NUL-terminated `text` in .rdata, then a
 // `lea r64,[rip+disp]` in .text that loads it, then that instruction's function start from the
 // exe's unwind table (.pdata). Finds code by the strings it logs, e.g. SDL's "SDL_Foo_REAL".

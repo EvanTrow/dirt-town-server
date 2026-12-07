@@ -16,7 +16,8 @@ motd = "Welcome! Be nice to the dirt."
 # Above 4 is experimental (docs/re-ledger.md Q7). Range 2..8.
 player_cap = 5
 # Keep the server's own figure stowed, so players never see it or its name tag
-# (docs/re-ledger.md Q6). The console's 'hide on|off' switches it while running.
+# (docs/re-ledger.md Q6), and its seat is left out of a sale's crew, so one player is paid as one
+# (Q14). The console's 'hide on|off' switches it while running.
 hide_server = true
 ban_file = "bans.txt"
 log_file = "dtserver.log"

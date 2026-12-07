@@ -1,7 +1,7 @@
 // dtclient: lets an unmodified Dirt Town join a dtserver by address.
 //
 // Loaded as version.dll from the game folder. At load it rewrites a few of dirttown.exe's import
-// table entries for steam_api64.dll (the game uses Steam's flat API, so no game code is patched):
+// table entries for steam_api64.dll (the game uses Steam's flat API):
 //
 // - ConnectP2P to a dtserver ID (see common/steamid_codec.h) becomes ConnectByIPAddress to the
 //   address inside the ID, on the same Steam networking interface. Every other dial, such as
@@ -13,6 +13,11 @@
 // - SteamAPI_ManualDispatch_GetNextCallback hands the game a Steam "join game" request
 //   (GameRichPresenceJoinRequested_t, "+connect <server id>") when the player picks JOIN in the
 //   in-game server browser (browser.cpp). The main menu takes it as it takes a friend's invite.
+//
+// One piece of game code is patched, and it does nothing until a dtserver says so: a sale's crew
+// (common/crew.h). The server's seat is a player to the game, so a lone player sold as a crew of
+// two. While connected to a server whose welcome says it is not crew, the sell function counts
+// one less, so the truck card and the sale sent to the server show the players alone.
 #include <windows.h>
 
 #include <atomic>
@@ -24,11 +29,14 @@
 #include <string>
 #include <vector>
 
+#include "../common/aob.h"
+#include "../common/crew.h"
 #include "../common/log.h"
 #include "../common/sidechannel.h"
 #include "../common/steam_types.h"
 #include "../common/steamid_codec.h"
 #include "../common/toml_lite.h"
+#include "../common/version.h"
 #include "browser.h"
 #include "toast.h"
 
@@ -36,7 +44,7 @@ using namespace dt::steam;
 
 namespace {
 
-constexpr const char* kModVersion = "0.4.0";
+constexpr const char* kModVersion = dt::kVersion;  // a server lets in only its own version
 
 // ---- originals, taken from the import table ----
 using ConnectP2P_t = HSteamNetConnection (*)(void*, const SteamNetworkingIdentity*, int, int,
@@ -93,6 +101,65 @@ FnSteamNetConnectionStatusChanged g_gameConnCb = nullptr;  // from a ConnectP2P 
 std::atomic<bool> g_toastsWanted{true};
 std::atomic<bool> g_toastsStarted{false};
 
+// ---- a sale's crew ----
+
+volatile std::uint8_t* g_crewFlag = nullptr;  // in the stub's page: 1 = the server is not crew
+
+void SetServerNotCrew(bool on) {
+    if (g_crewFlag && *g_crewFlag != (on ? 1 : 0)) {
+        *g_crewFlag = on ? 1 : 0;
+        DT_INFO("crew: the server's seat is %s", on ? "left out of a sale's crew" : "counted, as the game does");
+    }
+}
+
+// The sell function's `cmovne edx,eax; mov [r12+crew],edx` becomes a jmp to:
+//   cmovne edx,eax; cmp byte [rip+flag],0; je store; cmp edx,1; jle store; dec edx
+//   store: mov [r12+crew],edx; jmp back
+void InstallCrewPatch() {
+    std::string why;
+    auto sell = dt::crew::FindSellSite(&why);
+    if (!sell) {
+        DT_WARN("crew: %s; a sale on a dtserver counts the server's seat", why.c_str());
+        return;
+    }
+    std::uint8_t* site = sell->cmov;
+    std::uint8_t* mem = dt::aob::AllocNear(site);
+    if (!mem) {
+        DT_WARN("crew: no free page near the game's code; a sale on a dtserver counts the server's seat");
+        return;
+    }
+    auto rel = [](const std::uint8_t* from, const void* to) {
+        return std::int32_t(reinterpret_cast<std::intptr_t>(to) - reinterpret_cast<std::intptr_t>(from));
+    };
+    std::uint8_t* flag = mem + 0x80;
+    std::uint8_t code[] = {
+        0x0F, 0x45, 0xD0,                    // cmovne edx,eax
+        0x80, 0x3D, 0, 0, 0, 0, 0x00,        // cmp byte [rip+flag],0
+        0x74, 0x07,                          // je store
+        0x83, 0xFA, 0x01, 0x7E, 0x02,        // cmp edx,1; jle store
+        0xFF, 0xCA,                          // dec edx
+        0x41, 0x89, 0x54, 0x24, sell->saleCrew,  // store: mov [r12+crew],edx
+        0xE9, 0, 0, 0, 0,                    // jmp back
+    };
+    std::int32_t r = rel(mem + 10, flag);
+    std::memcpy(code + 5, &r, 4);
+    r = rel(mem + sizeof code, site + 8);
+    std::memcpy(code + sizeof code - 4, &r, 4);
+    std::memcpy(mem, code, sizeof code);
+    *flag = 0;
+    FlushInstructionCache(GetCurrentProcess(), mem, sizeof code);
+
+    std::uint8_t jmp[8] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+    r = rel(site + 5, mem);
+    std::memcpy(jmp + 1, &r, 4);
+    if (!dt::aob::WriteCode(site, jmp, sizeof jmp)) {
+        DT_WARN("crew: VirtualProtect failed; a sale on a dtserver counts the server's seat");
+        return;
+    }
+    g_crewFlag = flag;
+    DT_INFO("crew: the sell function is ready to leave out a dtserver's seat");
+}
+
 std::string ModuleDir() {
     char buf[MAX_PATH];
     DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
@@ -122,6 +189,7 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
     switch (f.type) {
         case Type::Welcome:
             s.serverName = field(0);
+            SetServerNotCrew(field(2) == "1");
             DT_INFO("welcome from '%s': %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast("Connected to " + field(0));
             if (!field(1).empty()) dt::client::Toast(field(1), 12);
@@ -252,6 +320,7 @@ bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, b
         std::lock_guard lk(g_mu);
         g_servers.erase(h);
         dt::client::BrowserSetConnectedCount(int(g_servers.size()));
+        if (g_servers.empty()) SetServerNotCrew(false);
     }
     return o_Close(self, h, reason, debug, linger);
 }
@@ -399,6 +468,7 @@ void Init() {
         return;
     }
     DT_INFO("ready: dtserver IDs dial by address, other dials go to Steam");
+    InstallCrewPatch();
 
     // The browser's JOIN needs both dispatch imports; without them it still lists servers and
     // copies IDs for the game's JOIN box.

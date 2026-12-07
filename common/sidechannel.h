@@ -19,7 +19,7 @@ constexpr std::uint8_t kVersion = 1;
 
 enum class Type : std::uint8_t {
     Hello = 1,     // client -> server: [persona name, mod version]
-    Welcome = 2,   // server -> client: [server name, motd]
+    Welcome = 2,   // server -> client: [server name, motd, "1" when the server is not crew]
     Say = 3,       // server -> client: [text]
     Kick = 4,      // server -> client: [reason]
     Shutdown = 5,  // server -> client: [seconds, text]

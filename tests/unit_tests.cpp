@@ -10,6 +10,7 @@
 #include "../common/sidechannel.h"
 #include "../common/steamid_codec.h"
 #include "../common/toml_lite.h"
+#include "../common/version.h"
 
 static int g_failures = 0;
 #define CHECK(cond)                                                       \
@@ -51,6 +52,21 @@ static void TestSideChannel() {
     CHECK(!dt::sc::Decode(bytes.data(), bytes.size()));
     const char game[] = "\x78\x9c\x01\x02\x03\x04\x05\x06\x07";  // a deflate header
     CHECK(!dt::sc::IsFrame(game, sizeof game));
+}
+
+static void TestVersion() {
+    CHECK(dt::CompareVersions("0.5.0", "0.5.0") == 0);
+    CHECK(dt::CompareVersions("0.4.0", "0.5.0") < 0);
+    CHECK(dt::CompareVersions("0.10.0", "0.9.0") > 0);
+    CHECK(dt::CompareVersions("1.0", "1.0.0") == 0);
+    CHECK(dt::CompareVersions("0.5.1", "0.5") > 0);
+    CHECK(dt::CompareVersions("", "0.5.0") < 0);
+    CHECK(dt::CompareVersions("x", "0.0.1") < 0);  // ends, though not a version
+    // A welcome with the crew field still decodes, as dtclient 0.4.0 reads it: fields by index.
+    dt::sc::Frame w{dt::sc::Type::Welcome, {"Server", "motd", "1"}};
+    auto bytes = dt::sc::Encode(w);
+    auto back = dt::sc::Decode(bytes.data(), bytes.size());
+    CHECK(back && back->fields.size() == 3 && back->fields[1] == "motd");
 }
 
 static void TestToml() {
@@ -143,6 +159,7 @@ int main(int argc, char** argv) {
     TestServerList();
     TestCodec();
     TestSideChannel();
+    TestVersion();
     TestToml();
     TestAob();
     // Any arguments are config files that must parse (the shipped examples).
