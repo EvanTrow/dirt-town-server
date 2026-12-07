@@ -705,7 +705,14 @@ void Probe(std::uintptr_t g) {
 double g_lastEntities = -1e9, g_lastGroundStart = -1e9, g_lastObjects = -1e9;
 // The game-thread time of the last pass of each kind, for the console's `map`.
 std::atomic<float> g_msEntities{0}, g_msObjects{0}, g_msGround{0};
-std::uint64_t g_lastGroundHash = 0, g_lastObjectsHash = 0;
+std::uint64_t g_lastGroundHash = 0, g_lastObjectsHash = 0;  // the ground's without its water
+// The water of the last ground written; a cell must move this many 5 cm steps to count as a change.
+std::vector<std::uint8_t> g_pubWater;
+constexpr int kWaterSteps = 3;
+// The session pump can run more than once a frame, so the ground rows wait this long after the
+// last batch: at most ~2 ms of rows in any 8 ms.
+constexpr double kRowsGapS = 0.008;
+double g_lastRowsEnd = -1e9;
 
 std::uint64_t Fnv(const void* p, std::size_t n, std::uint64_t h = 1469598103934665603ull) {
     for (auto c = static_cast<const unsigned char*>(p); n--; ++c) h = (h ^ *c) * 1099511628211ull;
@@ -726,7 +733,7 @@ struct GroundPass {
     bool sea = false;
     float seaLevel = 0;
     std::vector<Material> mats;
-    double started = 0, spent = 0;
+    double started = 0, spent = 0, setup = 0;
 } g_pass;
 
 void StartGround(std::uintptr_t game) {
@@ -756,7 +763,8 @@ void StartGround(std::uintptr_t game) {
     p.mats = ReadMaterials(game);
     p.active = true;
     p.started = t0;
-    p.spent = NowS() - t0;  // the setup (indexing the edited cells) counts toward the pass
+    p.spent = p.setup = NowS() - t0;  // the setup (indexing the edited cells) counts toward the pass
+    g_lastRowsEnd = NowS();           // and the rows start a frame later
 }
 
 std::string EncodeGround() {
@@ -808,6 +816,7 @@ std::string EncodeGround() {
 void GroundRows() {
     auto& p = g_pass;
     double t0 = NowS();
+    if (t0 - g_lastRowsEnd < kRowsGapS) return;
     while (p.row < p.h) {
         std::uint32_t iz = std::min(p.g.h - 1, p.row * p.step + p.step / 2);
         for (std::uint32_t i = 0; i < p.w; ++i) {
@@ -830,20 +839,29 @@ void GroundRows() {
         if (NowS() - t0 > 0.002) break;  // at most ~2 ms a tick
     }
     p.spent += NowS() - t0;
+    g_lastRowsEnd = NowS();
     if (p.row < p.h) return;
     p.active = false;
     double t1 = NowS();
     std::string data = EncodeGround();
-    std::uint64_t h = Fnv(data);
+    // The water ends the file, one byte a cell. Water that only ripples (a pond the game keeps
+    // settling moves a few cells by a step of 5 cm back and forth) is not a change: rewriting the
+    // file for it would send the whole ground to every open page every few seconds.
+    std::size_t n = p.y.size();
+    std::uint64_t h = Fnv(data.data(), data.size() - n);
+    auto* wq = reinterpret_cast<const std::uint8_t*>(data.data() + data.size() - n);
+    bool changed = h != g_lastGroundHash || g_pubWater.size() != n;
+    for (std::size_t i = 0; !changed && i < n; ++i) changed = std::abs(int(wq[i]) - int(g_pubWater[i])) >= kWaterSteps;
     g_msGround = float((p.spent + NowS() - t1) * 1000);
-    if (h != g_lastGroundHash) {
+    if (changed) {
         g_lastGroundHash = h;
+        g_pubWater.assign(wq, wq + n);
         Publish("ground.bin", std::move(data));
         static LogEvery every;
         int skipped = 0;
         if (every.Due(NowS(), &skipped))
-            DT_INFO("map: ground %ux%u at %.2f m, %.1f ms over %.1f s%s", p.w, p.h, p.step * p.g.cell, p.spent * 1000,
-                    NowS() - p.started, Skipped(skipped).c_str());
+            DT_INFO("map: ground %ux%u at %.2f m, %.1f ms (%.1f of it setting up) over %.1f s%s", p.w, p.h, p.step * p.g.cell,
+                    p.spent * 1000, p.setup * 1000, NowS() - p.started, Skipped(skipped).c_str());
     }
     p.rd.reset();
 }
