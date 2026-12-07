@@ -29,7 +29,7 @@ The web manager's Overview page, with the server's state, performance and player
 
 On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux/` (runbook).
 
-**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/EvanTrow/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example` and `INSTALL.txt`, which has these steps. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
+**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/EvanTrow/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example`, `INSTALL.txt`, which has these steps, and `FONT-LICENSES.md`. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
 
 1. Quit Dirt Town.
 2. In Steam, right-click Dirt Town, then choose **Manage → Browse local files**. This opens the game folder (the one with `dirttown.exe`).

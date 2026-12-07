@@ -36,7 +36,7 @@ using namespace dt::steam;
 
 namespace {
 
-constexpr const char* kModVersion = "0.3.0";
+constexpr const char* kModVersion = "0.4.0";
 
 // ---- originals, taken from the import table ----
 using ConnectP2P_t = HSteamNetConnection (*)(void*, const SteamNetworkingIdentity*, int, int,
