@@ -30,6 +30,8 @@ from __future__ import annotations
 import collections
 import datetime as dt
 import getpass
+import base64
+import hmac
 import http.server
 import ipaddress
 import json
@@ -1053,10 +1055,36 @@ def valid_ban_entry(e: str) -> bool:
     if re.fullmatch(r"\d{17}", e):
         return True
     try:
-        ipaddress.IPv4Address(e)
+        ipaddress.IPv4Network(e, strict=False)
         return True
     except ValueError:
         return False
+
+
+def web_auth_config() -> tuple[str, str]:
+    """Optional HTTP Basic Auth credentials for the web manager (disabled when DT_WEB_PASS is empty)."""
+    password = os.environ.get("DT_WEB_PASS", "")
+    if not password:
+        return "", ""
+    user = os.environ.get("DT_WEB_USER", "").strip() or "admin"
+    return user, password
+
+
+def check_basic_auth(header_value: str | None, expected_user: str, expected_pass: str) -> bool:
+    if not expected_pass:
+        return True
+    if not header_value or not header_value.startswith("Basic "):
+        return False
+    try:
+        decoded = base64.b64decode(header_value[6:].strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if ":" not in decoded:
+        return False
+    user, password = decoded.split(":", 1)
+    user_ok = hmac.compare_digest(user, expected_user)
+    pass_ok = hmac.compare_digest(password, expected_pass)
+    return user_ok and pass_ok
 
 
 # ---- HTTP -----------------------------------------------------------------------------------------
@@ -1120,7 +1148,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return v
 
     def _route(self):
-        url =urllib.parse.urlsplit(self.path)
+        auth_user, auth_pass = web_auth_config()
+        if auth_pass and not check_basic_auth(self.headers.get("Authorization"), auth_user, auth_pass):
+            self._send(
+                401,
+                b'{"error":"authentication required"}',
+                "application/json",
+                {"WWW-Authenticate": 'Basic realm="Dirt Town Server Manager", charset="UTF-8"'},
+            )
+            return
+        url = urllib.parse.urlsplit(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
             if self.command in ("GET", "HEAD"):
@@ -1451,7 +1488,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             reply = console_call(*SUP.console_cfg, f"ban {entry} {note}" if add else f"unban {entry}")
             return self._json({"reply": reply})
         if not valid_ban_entry(entry):
-            raise HttpError(400, "a ban is a SteamID64 (17 digits) or an IPv4 address")
+            raise HttpError(400, "a ban is a SteamID64 (17 digits), an IPv4 address, or an IPv4 CIDR")
         path = ban_path(load_config())
         lines = read_text(path).splitlines() if os.path.exists(path) else []
         keep = [l for l in lines if l.split("#", 1)[0].strip() != entry]
@@ -1525,7 +1562,11 @@ def main() -> int:
     bind = os.environ.get("DT_WEB_BIND", "0.0.0.0")
     httpd = Server((bind, port), Handler)
     threading.Thread(target=httpd.serve_forever, name="http", daemon=True).start()
-    log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: put a proxy with one in front)")
+    auth_user, auth_pass = web_auth_config()
+    if auth_pass:
+        log(f"web manager {VERSION} on http://{bind}:{port}/ (HTTP Basic Auth enabled for user '{auth_user}')")
+    else:
+        log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: set DT_WEB_PASS or put a proxy with auth in front)")
     dtmap.start(GAME, map_status)
 
     done = threading.Event()
