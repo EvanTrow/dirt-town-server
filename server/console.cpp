@@ -110,7 +110,7 @@ std::string Execute(const std::string& line) {
     const std::string& c = w[0];
     std::ostringstream o;
     if (c == "help") {
-        o << "status | players | kick <player> [reason] | ban <player|steamid|ip> [reason] | unban <steamid|ip>\n"
+        o << "status | players | kick <player> [reason] | ban <player|steamid|ip|cidr> [reason] | banip <player|ip|cidr> [reason] | unban <steamid|ip|cidr>\n"
              "bans | say <text> | motd [text] | cap [n] | hide [on|off] | patches | map [on|off|now|probe] | json | save\n"
              "stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
@@ -144,7 +144,7 @@ std::string Execute(const std::string& line) {
         if (reason.empty()) reason = "kicked by the server";
         return NetKick(p->conn, reason) ? Fmt("kicking %u", p->conn) : "could not kick";
     } else if (c == "ban") {
-        if (w.size() < 2) return "usage: ban <player|steamid|ip> [reason]";
+        if (w.size() < 2) return "usage: ban <player|steamid|ip|cidr> [reason]";
         std::string reason = RestAfter(line, 2);
         std::string entry = w[1];
         auto p = FindPlayer(w[1]);
@@ -152,11 +152,28 @@ std::string Execute(const std::string& line) {
             bool addressOnly = DecodeId(p->steamId, IdKind::AddressOnlyPeer).has_value();
             entry = addressOnly ? p->address.substr(0, p->address.find(':')) : std::to_string(p->steamId);
         }
-        if (!BansAdd(entry, reason)) return "cannot ban '" + entry + "': not a SteamID64 or IPv4 address";
+        if (!BansAdd(entry, reason)) return "cannot ban '" + entry + "': not a SteamID64, IPv4 address, or IPv4 CIDR";
         o << "banned " << entry;
         if (p) NetKick(p->conn, reason.empty() ? "banned" : "banned: " + reason);
+    } else if (c == "banip") {
+        if (w.size() < 2) return "usage: banip <player|ip|cidr> [reason]";
+        std::string reason = RestAfter(line, 2);
+        std::string entry = w[1];
+        auto p = FindPlayer(w[1]);
+        if (p) {
+            entry = p->address.substr(0, p->address.find(':'));
+        } else if (entry.find('.') == std::string::npos) {
+            return "cannot banip '" + entry + "': not a connected player, IPv4 address, or IPv4 CIDR";
+        }
+        if (!BansAdd(entry, reason)) return "cannot banip '" + entry + "': not an IPv4 address or IPv4 CIDR";
+        o << "banned ip " << entry;
+        for (const auto& row : NetPlayers()) {
+            auto ipStr = row.address.substr(0, row.address.find(':'));
+            auto ep = ParseEndpoint(ipStr, 1);
+            if (ep && BansMatch(0, ep->ip)) NetKick(row.conn, reason.empty() ? "banned" : "banned: " + reason);
+        }
     } else if (c == "unban") {
-        if (w.size() < 2) return "usage: unban <steamid|ip>";
+        if (w.size() < 2) return "usage: unban <steamid|ip|cidr>";
         return BansRemove(w[1]) ? "unbanned " + w[1] : "not in the ban list";
     } else if (c == "bans") {
         auto l = BansList();
