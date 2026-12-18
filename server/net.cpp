@@ -210,6 +210,11 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
             g.CloseConnection(g.sockets, c.h, k_ESteamNetConnectionEnd_App_Min + 2, "banned", false);
             return;
         }
+        if (!srv::WhitelistAllowed(c.gameId, info.m_addrRemote.GetIPv4())) {
+            DT_INFO("net: refused non-whitelisted %s (%llu)", addr.c_str(), c.gameId);
+            g.CloseConnection(g.sockets, c.h, k_ESteamNetConnectionEnd_App_Min + 2, "not whitelisted", false);
+            return;
+        }
         DT_INFO("net: %s is connecting as %llu (connection %u, identity type %d)", addr.c_str(), c.gameId, c.h,
                 int(info.m_identityRemote.m_eType));
         it = g_conns.emplace(c.h, c).first;

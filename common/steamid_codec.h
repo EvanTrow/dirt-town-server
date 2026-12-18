@@ -36,4 +36,14 @@ std::optional<Endpoint> ParseEndpoint(const std::string& text, std::uint16_t def
 // Accepts a 17-digit SteamID, a dtserver ID or an "ip:port" and returns the server endpoint.
 std::optional<Endpoint> ParseServerRef(const std::string& text, std::uint16_t defaultPort);
 
+struct Ipv4Cidr {
+    std::uint32_t network = 0;  // host byte order
+    std::uint32_t mask = 0;     // host byte order
+    bool Contains(std::uint32_t ip) const { return (ip & mask) == network; }
+    bool operator==(const Ipv4Cidr&) const = default;
+};
+
+// Accepts strict "a.b.c.d/prefix" with prefix in [0, 32] and no trailing characters.
+std::optional<Ipv4Cidr> ParseIpv4Cidr(const std::string& text);
+
 }  // namespace dt

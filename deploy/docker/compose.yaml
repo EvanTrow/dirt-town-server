@@ -31,4 +31,6 @@ services:
       DT_MAP: "${DT_MAP:-1}"
       DT_REQUIRE_GPU: "${DT_REQUIRE_GPU:-0}"
       DTCTL_PASSWORD: "${DTCTL_PASSWORD:-}"
+      DT_WEB_USER: "${DT_WEB_USER:-admin}"
+      DT_WEB_PASS: "${DT_WEB_PASS:-}"
       LP_NUM_THREADS: "${LP_NUM_THREADS:-8}"

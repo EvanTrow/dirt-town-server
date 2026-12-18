@@ -28,13 +28,15 @@ namespace dt::srv {
 
 namespace {
 
-// Build 27184849 (main 0x141b4ba6c calls the window loop 0x1407d58f0; same arguments as 27140130):
-//   mov [rsp+..],r8; xor r8d,r8d; mov byte [rsp+..],0; mov byte [rsp+..],0; call <window loop>;
-//   mov rcx,rbp; mov [rsp+..],eax
+// Build 27366926 (main 0x141c130f0 calls the window loop 0x14091f850; same rcx/rdx/[rsp+0x20]/[rsp+0x28] args):
+//   lea rax,[rsp+0x1b0]; mov [rsp+0x28],rax; movzx eax,byte [rsp+0x2db]; mov [rsp+0x38],rdi;
+//   mov [rsp+0x20],eax; call <window loop>; mov rcx,rdi; mov r14d,eax
+// Build 27184849 matched "4C 89 84 24 ?? ?? 00 00 45 31 C0 C6 84 24 ?? ?? 00 00 00 C6 84 24 ?? ?? 00 00 00 E8 ?? ?? ?? ?? 48 89 E9 89 84 24" + 27.
 // Build 27140130 matched "48 89 7C 24 78 C6 84 24 ?? ?? 00 00 00 4C 89 9C 24 ?? ?? 00 00 E8" + 21.
 constexpr const char* kCallSig =
-    "4C 89 84 24 ?? ?? 00 00 45 31 C0 C6 84 24 ?? ?? 00 00 00 C6 84 24 ?? ?? 00 00 00 E8 ?? ?? ?? ?? 48 89 E9 89 84 24";
-constexpr int kCallOffset = 27;
+    "48 8D 84 24 ?? ?? 00 00 48 89 44 24 28 0F B6 84 24 ?? ?? 00 00 48 89 7C 24 38 89 44 24 20 "
+    "E8 ?? ?? ?? ?? 48 89 F9 41 89 C6";
+constexpr int kCallOffset = 30;
 
 // libstdc++ (MinGW) std::string: pointer, length, then a 16-byte buffer for short strings or the
 // capacity. The game frees a long string with the CRT's free, so it must come from its malloc.
