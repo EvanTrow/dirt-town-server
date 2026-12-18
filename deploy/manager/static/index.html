@@ -86,6 +86,27 @@
   <section id="tab-settings" class="tab">
     <div id="settings-form"></div>
     <div class="card">
+      <h2 data-i18n="h_helper_settings">Discord Webhook &amp; Backups</h2>
+      <p class="note" id="helper-path" data-i18n="helper_note">Stored in t26-helper.toml for t26-server-helper.ps1. Restart the helper/panel after saving.</p>
+      <form id="helper-form" class="fields">
+        <div class="label"><span data-i18n="lbl_webhook">Discord Webhook URL</span><small>discord_webhook_url</small></div>
+        <div class="field">
+          <input id="helper-webhook" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/...">
+          <label class="inline"><input id="helper-webhook-clear" type="checkbox"> <span data-i18n="lbl_webhook_clear">Clear saved webhook</span></label>
+        </div>
+        <div class="label"><span data-i18n="lbl_helper_label">Server label</span><small>server_label</small></div>
+        <div class="field"><input id="helper-label" type="text" maxlength="120"></div>
+        <div class="label"><span data-i18n="lbl_backup_en">Auto-backup enabled</span><small>backup_enabled</small></div>
+        <div class="field"><input id="helper-backup-en" type="checkbox"></div>
+        <div class="label"><span data-i18n="lbl_backup_int">Backup interval (min)</span><small>backup_interval_min</small></div>
+        <div class="field"><input id="helper-backup-int" type="number" min="5" max="1440"></div>
+        <div class="label"><span data-i18n="lbl_backup_keep">Keep backups</span><small>backup_keep</small></div>
+        <div class="field"><input id="helper-backup-keep" type="number" min="1" max="200"></div>
+        <div class="label"></div>
+        <div class="field"><button class="primary" data-i18n="btn_save_helper">Save helper settings</button></div>
+      </form>
+    </div>
+    <div class="card">
       <h2 data-i18n="h_game_settings">Game settings</h2>
       <p class="note" id="game-path"></p>
       <div id="game-form"></div>

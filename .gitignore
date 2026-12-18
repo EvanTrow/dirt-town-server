@@ -7,3 +7,4 @@ shaders/
 *.log
 __pycache__/
 dtusers.json
+t26-helper.toml

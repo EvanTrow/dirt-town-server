@@ -238,6 +238,16 @@ const I18N = {
     ban_bulk_enabled: "{n} mod(s) enabled{re}",
     ban_bulk_disabled: "{n} mod(s) disabled{re}",
     ban_bulk_deleted: "{n} mod(s) deleted",
+    h_helper_settings: "Discord Webhook & Backups",
+    helper_note: "Stored in t26-helper.toml for t26-server-helper.ps1. Restart the helper/panel after saving.",
+    lbl_webhook: "Discord Webhook URL",
+    lbl_webhook_clear: "Clear saved webhook",
+    lbl_helper_label: "Server label",
+    lbl_backup_en: "Auto-backup enabled",
+    lbl_backup_int: "Backup interval (min)",
+    lbl_backup_keep: "Keep backups",
+    btn_save_helper: "Save helper settings",
+    ban_helper_saved: "Helper settings saved (restart helper to apply).",
     btn_logout: "Logout",
     h_users: "Users",
     users_note: "Manage panel accounts stored in dtusers.json (PBKDF2-SHA256 hashed). Admins have full access; Mods can view status/logs, kick/ban and use say. For public internet access, always put HTTPS (Nginx/Caddy) in front.",
@@ -266,7 +276,7 @@ const I18N = {
     login_failed: "Invalid username or password.",
     sections: {
       server: "Server", host: "Hosted site", render: "Headless running", net: "Network",
-      steam: "Steam", autohost: "Autohost (menu clicks)", autosave: "Autosave", map: "Site map",
+      steam: "Steam", autohost: "Autohost (menu clicks)", autosave: "Autosave", map: "Site map", asphalt: "Asphalt (Mod)",
     },
   },
   de: {
@@ -502,6 +512,16 @@ const I18N = {
     ban_bulk_enabled: "{n} Mod(s) aktiviert{re}",
     ban_bulk_disabled: "{n} Mod(s) deaktiviert{re}",
     ban_bulk_deleted: "{n} Mod(s) gelöscht",
+    h_helper_settings: "Discord-Webhook & Backups",
+    helper_note: "Gespeichert in t26-helper.toml für t26-server-helper.ps1. Helper/Panel nach dem Speichern neu starten.",
+    lbl_webhook: "Discord-Webhook-URL",
+    lbl_webhook_clear: "Gespeicherten Webhook löschen",
+    lbl_helper_label: "Server-Bezeichnung",
+    lbl_backup_en: "Auto-Backup aktiv",
+    lbl_backup_int: "Backup-Intervall (Min)",
+    lbl_backup_keep: "Backups behalten",
+    btn_save_helper: "Helper-Einstellungen speichern",
+    ban_helper_saved: "Helper-Einstellungen gespeichert (Helper neu starten).",
     btn_logout: "Abmelden",
     h_users: "Benutzer",
     users_note: "Verwalte Panel-Konten in dtusers.json (PBKDF2-SHA256-gehasht). Admins haben Vollzugriff; Mods sehen Status/Logs und dürfen kicken, bannen und say nutzen. Für öffentlichen Internet-Zugriff immer HTTPS (Nginx/Caddy) davor hängen.",
@@ -530,7 +550,7 @@ const I18N = {
     login_failed: "Ungültiger Benutzername oder falsches Passwort.",
     sections: {
       server: "Server", host: "Gehostete Karte", render: "Headless-Betrieb", net: "Netzwerk",
-      steam: "Steam", autohost: "Autohost (Menü-Klicks)", autosave: "Autosave", map: "3D-Karte",
+      steam: "Steam", autohost: "Autohost (Menü-Klicks)", autosave: "Autosave", map: "3D-Karte", asphalt: "Asphalt (Mod)",
     },
   },
 };
@@ -1010,6 +1030,39 @@ async function loadSettings() {
     player.length ? h("details", {}, h("summary", {}, tr("player_side_sum")),
       h("div", { class: "fields" }, player.flatMap(gameRow))) : "");
   updateSavebar();
+  loadHelperSettings();
+}
+
+async function loadHelperSettings() {
+  try {
+    const r = await api("/api/helper-settings");
+    const v = r.values || {};
+    $("helper-webhook").value = "";
+    $("helper-webhook").placeholder = r.webhook_set ? tr("ph_secret_set") : "https://discord.com/api/webhooks/...";
+    $("helper-webhook-clear").checked = false;
+    $("helper-label").value = v.server_label ?? "";
+    $("helper-backup-en").checked = !!v.backup_enabled;
+    $("helper-backup-int").value = String(v.backup_interval_min ?? 30);
+    $("helper-backup-keep").value = String(v.backup_keep ?? 24);
+  } catch { /* ignore */ }
+}
+
+async function saveHelperSettings(ev) {
+  ev.preventDefault();
+  try {
+    await api("/api/helper-settings", {
+      body: {
+        discord_webhook_url: $("helper-webhook").value.trim(),
+        clear_webhook: $("helper-webhook-clear").checked,
+        server_label: $("helper-label").value.trim(),
+        backup_enabled: $("helper-backup-en").checked,
+        backup_interval_min: parseInt($("helper-backup-int").value || "30", 10),
+        backup_keep: parseInt($("helper-backup-keep").value || "24", 10),
+      },
+    });
+    banner(tr("ban_helper_saved"));
+    loadHelperSettings();
+  } catch (e) { fail(e); }
 }
 
 function updateSavebar() {
@@ -1444,6 +1497,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   $("settings-save").onclick = saveSettings;
   $("settings-revert").onclick = loadSettings;
+  $("helper-form").onsubmit = saveHelperSettings;
   $("upload-form").onsubmit = upload;
   $("mod-upload-form").onsubmit = uploadMod;
   $("mods-bulk-enable").onclick = () => bulkToggleMods(true);

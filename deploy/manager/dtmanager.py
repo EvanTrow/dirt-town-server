@@ -149,11 +149,14 @@ SCHEMA = [
       lo=0.25, hi=8),
     K("autosave", "interval_min", "int", 0, "Autosave interval (min)",
       "Not available yet (docs/re-ledger.md Q5). The game already saves every 5 minutes and as it closes.", lo=0, hi=1440),
+    K("asphalt", "enabled", "bool", False, "Workable asphalt patch",
+      "Optional in-memory patch (asphalt_patch.cpp). Note: requires the matching paver/asphalt mod and client-side loader/mod support. Keep off for pure vanilla servers."),
 ]
 SCHEMA_BY_ID = {k["id"]: k for k in SCHEMA}
 SECTIONS = {
     "server": "Server", "host": "Hosted site", "render": "Headless running", "net": "Network",
     "steam": "Steam", "autohost": "Autohost (menu clicks)", "autosave": "Autosave", "map": "Site map",
+    "asphalt": "Asphalt (Mod)",
 }
 
 # Game settings (settings.machine.toml) that [render] low_settings rewrites at every start.
@@ -1109,7 +1112,7 @@ RATE_MAX_FAILS = 5
 VALID_ROLES = ("admin", "mod")
 MOD_CONSOLE_CMDS = {"say", "kick", "ban", "unban", "bans", "players", "status", "help", "map"}
 ADMIN_ONLY_PATHS = {
-    "/api/settings", "/api/game-settings", "/api/mods", "/api/mods/upload", "/api/level", "/api/users",
+    "/api/settings", "/api/game-settings", "/api/helper-settings", "/api/mods", "/api/mods/upload", "/api/level", "/api/users",
     "/api/saves/remove", "/api/saves/restore", "/api/saves/upload",
 }
 
@@ -1650,6 +1653,110 @@ class Handler(http.server.BaseHTTPRequestHandler):
         SUP.with_server_stopped(f"restoring {name}", op, bool(b.get("restart", True)), int(b.get("seconds", 10)),
                                 "the server is restoring a save")
         self._json({"ok": True, "as": target})
+
+    # -- helper settings (t26-helper.toml: Discord webhook & backups)
+    @staticmethod
+    def _helper_path() -> str:
+        return os.path.join(GAME, "t26-helper.toml")
+
+    def get_api_helper_settings(self, q):
+        self._require_admin()
+        p = self._helper_path()
+        cfg = {
+            "discord_webhook_url": "",
+            "server_label": "Dirt Town Root Server",
+            "backup_enabled": True,
+            "backup_interval_min": 30,
+            "backup_keep": 24,
+            "log_file": "dtserver.log",
+            "data_dir": "serverdata",
+            "backup_dir": "backups",
+        }
+        if os.path.isfile(p):
+            try:
+                with open(p, "rb") as f:
+                    d = tomllib.load(f)
+                for k in cfg:
+                    if k in d:
+                        cfg[k] = d[k]
+            except Exception:
+                pass
+        self._json({
+            "path": p,
+            "exists": os.path.isfile(p),
+            "webhook_set": bool(str(cfg["discord_webhook_url"]).strip()),
+            "values": {
+                "server_label": str(cfg["server_label"]),
+                "backup_enabled": bool(cfg["backup_enabled"]),
+                "backup_interval_min": int(cfg["backup_interval_min"]),
+                "backup_keep": int(cfg["backup_keep"]),
+            },
+        })
+
+    def post_api_helper_settings(self, q):
+        self._require_admin()
+        b = self._json_body()
+        p = self._helper_path()
+        cfg = {
+            "discord_webhook_url": "",
+            "server_label": "Dirt Town Root Server",
+            "backup_enabled": True,
+            "backup_interval_min": 30,
+            "backup_keep": 24,
+            "log_file": "dtserver.log",
+            "data_dir": "serverdata",
+            "backup_dir": "backups",
+        }
+        if os.path.isfile(p):
+            try:
+                with open(p, "rb") as f:
+                    d = tomllib.load(f)
+                for k in cfg:
+                    if k in d:
+                        cfg[k] = d[k]
+            except Exception:
+                pass
+        if b.get("clear_webhook"):
+            cfg["discord_webhook_url"] = ""
+        elif "discord_webhook_url" in b and str(b["discord_webhook_url"]).strip() != "":
+            url = str(b["discord_webhook_url"]).strip()
+            if not (url.startswith("https://discord.com/api/webhooks/") or url.startswith("https://discordapp.com/api/webhooks/")):
+                raise HttpError(400, "webhook URL must start with https://discord.com/api/webhooks/")
+            cfg["discord_webhook_url"] = url
+        if "server_label" in b:
+            cfg["server_label"] = str(b["server_label"]).strip()[:120] or "Dirt Town Root Server"
+        if "backup_enabled" in b:
+            cfg["backup_enabled"] = bool(b["backup_enabled"])
+        if "backup_interval_min" in b:
+            cfg["backup_interval_min"] = max(5, min(1440, int(b["backup_interval_min"])))
+        if "backup_keep" in b:
+            cfg["backup_keep"] = max(1, min(200, int(b["backup_keep"])))
+
+        def qstr(s: str) -> str:
+            return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+        lines = [
+            "# T26 Dirt Town Dedicated Server Helper (Auto-Backup + Discord Webhook)",
+            "# WICHTIG: Niemals mit echter Webhook-URL in Git committen!",
+            "",
+            f"discord_webhook_url = {qstr(cfg['discord_webhook_url'])}",
+            f"server_label = {qstr(cfg['server_label'])}",
+            "",
+            f"backup_enabled = {'true' if cfg['backup_enabled'] else 'false'}",
+            f"backup_interval_min = {cfg['backup_interval_min']}",
+            f"backup_keep = {cfg['backup_keep']}",
+            "",
+            f"log_file = {qstr(cfg['log_file'])}",
+            f"data_dir = {qstr(cfg['data_dir'])}",
+            f"backup_dir = {qstr(cfg['backup_dir'])}",
+            "",
+        ]
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines))
+        os.replace(tmp, p)
+        log("t26-helper.toml updated")
+        self._json({"ok": True, "webhook_set": bool(cfg["discord_webhook_url"])})
 
     # -- mods
     @staticmethod
