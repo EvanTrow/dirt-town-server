@@ -1340,8 +1340,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._json({"error": "admin role required"}, 403)
                     return
         else:
-            # Local open mode (no users file and no DT_WEB_PASS).
-            self._user, self._role = None, "admin"
+            # First-run setup mode (no dtusers.json and no DT_WEB_PASS):
+            # Lock all API endpoints until an admin is created locally on the server.
+            public_get = self.command in ("GET", "HEAD") and (
+                url.path in STATIC_FILES or url.path.startswith("/fonts/") or url.path == "/api/auth/me"
+            )
+            public_post = self.command == "POST" and url.path == "/api/auth/setup"
+            if not (public_get or public_post):
+                self._json({"error": "initial admin setup required"}, 403)
+                return
+            self._user, self._role = None, None
 
         try:
             if self.command in ("GET", "HEAD"):
@@ -1986,16 +1994,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise
 
     # -- auth & users
+    def _is_local(self) -> bool:
+        return self._client_ip() in ("127.0.0.1", "::1")
+
     def get_api_auth_me(self, q):
-        u, role = self._session_user() if has_users() else (self._user, self._role)
-        _, auth_pass = web_auth_config()
         users_exist = has_users()
+        _, auth_pass = web_auth_config()
+        u, role = self._session_user() if users_exist else (self._user, self._role)
+        needs_setup = (not users_exist) and (not auth_pass)
         self._json({
             "auth_required": bool(users_exist or auth_pass),
+            "needs_setup": needs_setup,
+            "is_local": self._is_local() or env_flag("DT_ALLOW_REMOTE_SETUP", False),
             "has_users": users_exist,
             "user": u,
-            "role": role if u else (None if users_exist else "admin"),
+            "role": role if u else None,
         })
+
+    def post_api_auth_setup(self, q):
+        _, auth_pass = web_auth_config()
+        if has_users() or auth_pass:
+            raise HttpError(409, "setup already completed")
+        if not (self._is_local() or env_flag("DT_ALLOW_REMOTE_SETUP", False)):
+            raise HttpError(403, "initial setup is only allowed locally on the server (127.0.0.1)")
+        b = self._json_body()
+        username = str(b.get("username", "")).strip()
+        password = str(b.get("password", ""))
+        password2 = str(b.get("password2", password))
+        if not re.match(r"^[A-Za-z0-9_.-]{2,32}$", username):
+            raise HttpError(400, "username must be 2-32 chars (letters, digits, _ . -)")
+        if len(password) < 8:
+            raise HttpError(400, "password must be at least 8 characters")
+        if password != password2:
+            raise HttpError(400, "passwords do not match")
+        with USERS_LOCK:
+            if load_users():
+                raise HttpError(409, "setup already completed")
+            save_users({username: {"hash": hash_password(password), "role": "admin", "created": int(time.time())}})
+            tok = secrets.token_urlsafe(32)
+            SESSIONS[tok] = {"user": username, "role": "admin", "exp": time.time() + SESSION_TTL_S}
+        log(f"initial admin created locally: {username}")
+        self._json({"ok": True, "user": username, "role": "admin"}, 200,
+                   {"Set-Cookie": self._cookie_header(tok, SESSION_TTL_S)})
 
     def post_api_auth_login(self, q):
         ip = self._client_ip()
@@ -2228,7 +2268,7 @@ def main() -> int:
     elif auth_pass:
         log(f"web manager {VERSION} on http://{bind}:{port}/ (HTTP Basic Auth enabled for user '{auth_user}'; use TLS/proxy for public access)")
     else:
-        log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: put a proxy with one in front or add an admin in the Users tab)")
+        log(f"web manager {VERSION} on http://{bind}:{port}/ (LOCKED until first admin is created locally at http://127.0.0.1:{port}/)")
     dtmap.start(GAME, map_status)
 
     done = threading.Event()
