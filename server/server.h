@@ -47,6 +47,10 @@ struct Config {
     bool mapAddressOnlyPlayers = true;
     int connectTimeoutMs = 10000;
     int connectedTimeoutMs = 20000;
+    int sendRateMin = 0;       // bytes/s; 0 = GNS default (e.g. 524288 = 512 KB/s)
+    int sendRateMax = 0;       // bytes/s; 0 = GNS default (e.g. 4194304 = 4 MB/s)
+    int sendBufferSize = 0;    // bytes;   0 = GNS default (e.g. 4194304 = 4 MB)
+    int nagleTimeUs = -1;      // microseconds; -1 = GNS default (5000), 0 = off
 
     // [autohost]
     bool autohost = false;

@@ -88,6 +88,10 @@ bool LoadConfig(std::string* error) {
     c.mapAddressOnlyPlayers = n.GetBool("map_address_only_players", c.mapAddressOnlyPlayers);
     c.connectTimeoutMs = int(n.GetInt("connect_timeout_ms", c.connectTimeoutMs));
     c.connectedTimeoutMs = int(n.GetInt("connected_timeout_ms", c.connectedTimeoutMs));
+    c.sendRateMin = std::max(0, int(n.GetInt("send_rate_min", c.sendRateMin)));
+    c.sendRateMax = std::max(0, int(n.GetInt("send_rate_max", c.sendRateMax)));
+    c.sendBufferSize = std::max(0, int(n.GetInt("send_buffer_size", c.sendBufferSize)));
+    c.nagleTimeUs = std::clamp(int(n.GetInt("nagle_time_us", c.nagleTimeUs)), -1, 100000);
 
     const auto& a = doc->Get("autohost");
     c.autohost = a.GetBool("enabled", c.autohost);

@@ -78,6 +78,7 @@ enum ESteamNetworkingConfigValue : int32 {
     k_ESteamNetworkingConfig_SendBufferSize = 9,
     k_ESteamNetworkingConfig_SendRateMin = 10,
     k_ESteamNetworkingConfig_SendRateMax = 11,
+    k_ESteamNetworkingConfig_NagleTime = 12,
     k_ESteamNetworkingConfig_IP_AllowWithoutAuth = 23,
     k_ESteamNetworkingConfig_TimeoutInitial = 24,
     k_ESteamNetworkingConfig_TimeoutConnected = 25,

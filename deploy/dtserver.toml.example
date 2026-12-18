@@ -40,6 +40,11 @@ language = "english"
 map_address_only_players = true
 connect_timeout_ms = 10000
 connected_timeout_ms = 20000
+# Optional GNS transport tuning (0 / -1 = GNS default). Recommended for busy roots:
+# send_rate_min = 524288      # 512 KB/s per player
+# send_rate_max = 4194304     # 4 MB/s per player
+# send_buffer_size = 4194304  # 4 MB send buffer
+# nagle_time_us = 1000        # 1 ms (0 = off, default 5000 us)
 
 [host]
 # The site the server opens and hosts as it starts, with no menus (docs/re-ledger.md Q4).

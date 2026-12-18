@@ -241,7 +241,7 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
 namespace dt::srv {
 
 bool NetInit(std::string* error) {
-    const auto& cfg = Cfg();
+    const auto& cfg = dt::srv::Cfg();
     std::string path = ResolvePath(cfg.gnsDll);
     // Let GNS find its own dependencies (protobuf, crypto) next to it.
     g.mod = LoadLibraryExA(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -304,6 +304,18 @@ bool NetInit(std::string* error) {
     g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
     g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_TimeoutInitial, cfg.connectTimeoutMs);
     g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_TimeoutConnected, cfg.connectedTimeoutMs);
+    if (cfg.sendBufferSize > 0)
+        g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_SendBufferSize, cfg.sendBufferSize);
+    if (cfg.sendRateMin > 0)
+        g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_SendRateMin, cfg.sendRateMin);
+    if (cfg.sendRateMax > 0)
+        g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_SendRateMax, cfg.sendRateMax);
+    if (cfg.nagleTimeUs >= 0)
+        g.SetGlobalConfigValueInt32(g.utils, k_ESteamNetworkingConfig_NagleTime, cfg.nagleTimeUs);
+    if (cfg.sendBufferSize > 0 || cfg.sendRateMin > 0 || cfg.sendRateMax > 0 || cfg.nagleTimeUs >= 0) {
+        DT_INFO("gns: tuning send_rate=%d..%d B/s send_buf=%d B nagle=%d us",
+                cfg.sendRateMin, cfg.sendRateMax, cfg.sendBufferSize, cfg.nagleTimeUs);
+    }
     g_motd = cfg.motd;
     g_ok = true;
     DT_INFO("gns: loaded %s%s", path.c_str(), setAppId ? "" : " (unpatched: Steam clients will be refused)");
@@ -603,6 +615,11 @@ DT_EXPORT void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) {}
 
 DT_EXPORT bool SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32(void*, int key, int32 value) {
     if (key == k_ESteamNetworkingConfig_IP_AllowWithoutAuth) return true;  // the server needs 2
+    const auto& cfg = dt::srv::Cfg();
+    if (key == k_ESteamNetworkingConfig_SendBufferSize && cfg.sendBufferSize > 0) return true;
+    if (key == k_ESteamNetworkingConfig_SendRateMin && cfg.sendRateMin > 0) return true;
+    if (key == k_ESteamNetworkingConfig_SendRateMax && cfg.sendRateMax > 0) return true;
+    if (key == k_ESteamNetworkingConfig_NagleTime && cfg.nagleTimeUs >= 0) return true;
     if (g_ok && !g.SetGlobalConfigValueInt32(g.utils, key, value))
         DT_INFO("gns: global config %d = %d is Steam-only, ignored", key, value);
     return true;
