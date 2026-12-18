@@ -45,10 +45,12 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
 import urllib.parse
+import zipfile
 
 import dtassets
 import dtmap
@@ -1107,7 +1109,7 @@ RATE_MAX_FAILS = 5
 VALID_ROLES = ("admin", "mod")
 MOD_CONSOLE_CMDS = {"say", "kick", "ban", "unban", "bans", "players", "status", "help", "map"}
 ADMIN_ONLY_PATHS = {
-    "/api/settings", "/api/game-settings", "/api/mods", "/api/level", "/api/users",
+    "/api/settings", "/api/game-settings", "/api/mods", "/api/mods/upload", "/api/level", "/api/users",
     "/api/saves/remove", "/api/saves/restore", "/api/saves/upload",
 }
 
@@ -1386,6 +1388,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json({"now": time.time(), "version": VERSION, "process": proc, "usage": SUP.usage, "server": server,
                     "console_error": err, "metrics": game_metrics(cfg),
                     "map_port": int(os.environ.get("DT_MAP_PORT", "8090")) if env_flag("DT_MAP", True) else 0,
+                    "map_url": os.environ.get("DT_MAP_URL", "").strip(),
                     "config": {"name": cfg_get(cfg, "server.name"), "public_ip": cfg_get(cfg, "server.public_ip"),
                                "game_port": cfg_get(cfg, "server.game_port"), "site": cfg_get(cfg, "host.site"),
                                "site_label": dict(BUILTIN_SITES).get(cfg_get(cfg, "host.site"), ""),
@@ -1698,8 +1701,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         home = self._home()
         action = str(b.get("action", ""))
         folder = str(b.get("folder", "")).strip()
-        if not folder or folder in (".", "..") or not re.match(r"^[A-Za-z0-9._-]+$", folder):
-            raise HttpError(400, "invalid mod folder")
+        if action in ("toggle", "delete"):
+            if not folder or folder in (".", "..") or not re.match(r"^[A-Za-z0-9._-]+$", folder):
+                raise HttpError(400, "invalid mod folder")
         restart = bool(b.get("restart", False))
         seconds = max(0, min(int(b.get("seconds", 10)), 600))
         active_dir = os.path.join(home, "mods")
@@ -1733,14 +1737,146 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 log(f"mod {folder} deleted")
 
             title = f"deleting mod {folder}"
+        elif action == "bulk_toggle":
+            enable = bool(b.get("enabled"))
+            folders = [str(x).strip() for x in (b.get("folders") or []) if str(x).strip()]
+            if not folders:
+                raise HttpError(400, "no mods selected")
+            for fn in folders:
+                if fn in (".", "..") or not re.match(r"^[A-Za-z0-9._-]+$", fn):
+                    raise HttpError(400, f"invalid mod folder: {fn}")
+            src_dir = disabled_dir if enable else active_dir
+            dst_dir = active_dir if enable else disabled_dir
+
+            def op():
+                os.makedirs(dst_dir, exist_ok=True)
+                moved = 0
+                for fn in folders:
+                    src = os.path.join(src_dir, fn)
+                    dst = os.path.join(dst_dir, fn)
+                    if os.path.isdir(src) and not os.path.exists(dst):
+                        shutil.move(src, dst)
+                        moved += 1
+                log(f"bulk mod {'enable' if enable else 'disable'}: {moved} mod(s)")
+
+            title = f"{'enabling' if enable else 'disabling'} {len(folders)} mod(s)"
+        elif action == "bulk_delete":
+            folders = [str(x).strip() for x in (b.get("folders") or []) if str(x).strip()]
+            if not folders:
+                raise HttpError(400, "no mods selected")
+            for fn in folders:
+                if fn in (".", "..") or not re.match(r"^[A-Za-z0-9._-]+$", fn):
+                    raise HttpError(400, f"invalid mod folder: {fn}")
+
+            def op():
+                deleted = 0
+                for fn in folders:
+                    for base in (active_dir, disabled_dir):
+                        p = os.path.join(base, fn)
+                        if os.path.isdir(p):
+                            shutil.rmtree(p)
+                            deleted += 1
+                log(f"bulk mod delete: {deleted} mod(s)")
+
+            title = f"deleting {len(folders)} mod(s)"
         else:
-            raise HttpError(400, "action: toggle or delete")
+            raise HttpError(400, "action: toggle, delete, bulk_toggle or bulk_delete")
 
         if restart and SUP.running():
             SUP.with_server_stopped(title, op, True, seconds, "the server is updating mods")
         else:
             op()
         self._json({"ok": True, "restarted": bool(restart and SUP.running())})
+
+    def post_api_mods_upload(self, q):
+        self._require_admin()
+        home = self._home()
+        raw_name = os.path.basename(str(q.get("name", "mod.zip")))
+        if not raw_name.lower().endswith(".zip"):
+            raise HttpError(400, "only .zip files are supported")
+        max_zip = 256 << 20
+        left = int(self.headers.get("Content-Length") or 0)
+        if left <= 0 or left > max_zip:
+            raise HttpError(413, "zip must be between 1 B and 256 MB")
+        tmp_dir = tempfile.mkdtemp(prefix="dtmod_", dir=home if os.path.isdir(home) else None)
+        tmp_zip = os.path.join(tmp_dir, "upload.zip")
+        try:
+            with open(tmp_zip, "wb") as f:
+                rem = left
+                while rem:
+                    chunk = self.rfile.read(min(rem, 1 << 20))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    rem -= len(chunk)
+            if rem:
+                raise HttpError(400, "upload was cut short")
+            try:
+                zf = zipfile.ZipFile(tmp_zip, "r")
+            except zipfile.BadZipFile:
+                raise HttpError(400, "invalid zip file") from None
+            with zf:
+                infos = zf.infolist()
+                total_uncomp = sum(i.file_size for i in infos)
+                if total_uncomp > (512 << 20):
+                    raise HttpError(413, "uncompressed mod exceeds 512 MB")
+                norm_files = []
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    rel = info.filename.replace("\\", "/").lstrip("/")
+                    parts = [p for p in rel.split("/") if p and p != "."]
+                    if not parts or ".." in parts:
+                        raise HttpError(400, f"unsafe path in zip: {info.filename}")
+                    norm_files.append((info, parts))
+                toml_hits = [parts for _, parts in norm_files if parts[-1] == "mod.toml" and len(parts) in (1, 2)]
+                if len(toml_hits) != 1:
+                    raise HttpError(400, "zip must contain exactly one mod.toml (at root or inside one folder)")
+                strip_prefix = toml_hits[0][0] if len(toml_hits[0]) == 2 else None
+                if strip_prefix and any(parts[0] != strip_prefix for _, parts in norm_files):
+                    raise HttpError(400, "zip contains files outside the mod folder")
+                stage = os.path.join(tmp_dir, "stage")
+                os.makedirs(stage, exist_ok=True)
+                for info, parts in norm_files:
+                    sub = parts[1:] if strip_prefix else parts
+                    if not sub:
+                        continue
+                    dst_file = os.path.join(stage, *sub)
+                    os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                    with zf.open(info, "r") as src_f, open(dst_file, "wb") as out_f:
+                        shutil.copyfileobj(src_f, out_f, 1 << 20)
+            toml_path = os.path.join(stage, "mod.toml")
+            try:
+                with open(toml_path, "rb") as f:
+                    meta = tomllib.load(f)
+            except Exception as e:
+                raise HttpError(400, f"invalid mod.toml: {e}") from None
+            folder = str(meta.get("id") or strip_prefix or os.path.splitext(raw_name)[0]).strip()
+            folder = re.sub(r"[^A-Za-z0-9._-]", "_", folder)
+            if not folder or folder in (".", ".."):
+                raise HttpError(400, "invalid mod id / folder name")
+            target = os.path.join(home, "mods", folder)
+            restart = q.get("restart") == "1"
+            seconds = max(0, min(int(q.get("seconds", 10)), 600))
+
+            def op():
+                try:
+                    os.makedirs(os.path.join(home, "mods"), exist_ok=True)
+                    if os.path.isdir(target):
+                        shutil.rmtree(target)
+                    shutil.move(stage, target)
+                    log(f"mod uploaded: {folder} ({raw_name})")
+                finally:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+
+            if restart and SUP.running():
+                SUP.with_server_stopped(f"installing mod {folder}", op, True, seconds, "the server is updating mods")
+            else:
+                op()
+            self._json({"ok": True, "folder": folder, "name": str(meta.get("name") or folder)})
+        except Exception:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
 
     # -- auth & users
     def get_api_auth_me(self, q):

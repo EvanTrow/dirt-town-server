@@ -126,7 +126,18 @@
         <label class="inline"><input id="mods-restart" type="checkbox"> <span data-i18n="mods_restart_lbl">Restart server after each change</span></label>
         <span id="mods-path" class="muted grow right"></span>
       </div>
+      <div id="mods-bulk" class="row hidden">
+        <span id="mods-sel-count" class="muted"></span>
+        <button id="mods-bulk-enable" class="small" type="button" data-i18n="btn_enable_sel">Enable selected</button>
+        <button id="mods-bulk-disable" class="small" type="button" data-i18n="btn_disable_sel">Disable selected</button>
+        <button id="mods-bulk-delete" class="small danger" type="button" data-i18n="btn_delete_sel">Delete selected</button>
+      </div>
       <div class="scroll"><table id="mods" class="table"></table></div>
+      <form id="mod-upload-form" class="row">
+        <input id="mod-upload-file" type="file" accept=".zip">
+        <button class="primary" data-i18n="btn_mod_upload">Upload .zip</button>
+      </form>
+      <p class="note" data-i18n="mod_upload_note">Upload a zipped mod folder containing mod.toml (max. 256 MB). An existing active mod with the same ID is replaced.</p>
     </div>
   </section>
 

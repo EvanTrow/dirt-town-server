@@ -226,6 +226,18 @@ const I18N = {
     ban_mod_disabled: "Disabled {name}{re}",
     ban_mod_deleted: "Deleted {name}",
     ban_mod_next: " (restart server to apply)",
+    btn_enable_sel: "Enable selected",
+    btn_disable_sel: "Disable selected",
+    btn_delete_sel: "Delete selected",
+    mods_selected: "{n} selected",
+    btn_mod_upload: "Upload .zip",
+    mod_upload_note: "Upload a zipped mod folder containing mod.toml (max. 256 MB). An existing active mod with the same ID is replaced.",
+    err_choose_zip: "Choose a .zip file first",
+    ban_mod_uploaded: "Uploaded {name}{re}",
+    ask_bulk_del_mod: "Delete {n} selected mod(s) permanently? This cannot be undone.",
+    ban_bulk_enabled: "{n} mod(s) enabled{re}",
+    ban_bulk_disabled: "{n} mod(s) disabled{re}",
+    ban_bulk_deleted: "{n} mod(s) deleted",
     btn_logout: "Logout",
     h_users: "Users",
     users_note: "Manage panel accounts stored in dtusers.json (PBKDF2-SHA256 hashed). Admins have full access; Mods can view status/logs, kick/ban and use say. For public internet access, always put HTTPS (Nginx/Caddy) in front.",
@@ -478,6 +490,18 @@ const I18N = {
     ban_mod_disabled: "{name} deaktiviert{re}",
     ban_mod_deleted: "{name} gelöscht",
     ban_mod_next: " (Neustart zum Übernehmen nötig)",
+    btn_enable_sel: "Auswahl aktivieren",
+    btn_disable_sel: "Auswahl deaktivieren",
+    btn_delete_sel: "Auswahl löschen",
+    mods_selected: "{n} ausgewählt",
+    btn_mod_upload: ".zip hochladen",
+    mod_upload_note: "Lade einen gezippten Mod-Ordner mit mod.toml hoch (max. 256 MB). Ein vorhandener aktiver Mod mit gleicher ID wird ersetzt.",
+    err_choose_zip: "Bitte zuerst eine .zip-Datei wählen",
+    ban_mod_uploaded: "{name} hochgeladen{re}",
+    ask_bulk_del_mod: "{n} ausgewählte Mod(s) endgültig löschen? Das kann nicht rückgängig gemacht werden.",
+    ban_bulk_enabled: "{n} Mod(s) aktiviert{re}",
+    ban_bulk_disabled: "{n} Mod(s) deaktiviert{re}",
+    ban_bulk_deleted: "{n} Mod(s) gelöscht",
     btn_logout: "Abmelden",
     h_users: "Benutzer",
     users_note: "Verwalte Panel-Konten in dtusers.json (PBKDF2-SHA256-gehasht). Admins haben Vollzugriff; Mods sehen Status/Logs und dürfen kicken, bannen und say nutzen. Für öffentlichen Internet-Zugriff immer HTTPS (Nginx/Caddy) davor hängen.",
@@ -690,7 +714,11 @@ function renderHeader() {
   $("site-restart-label").textContent = tr(isUp() ? "restart_now" : "start_now");
   const mapLink = $("nav-map");
   if (mapLink) {
-    if (state.map_port) {
+    if (state.map_url) {
+      const sep = state.map_url.includes("?") ? "&" : "?";
+      mapLink.href = `${state.map_url}${sep}lang=${lang}`;
+      mapLink.classList.remove("hidden");
+    } else if (state.map_port) {
       mapLink.href = `${location.protocol}//${location.hostname}:${state.map_port}/?lang=${lang}`;
       mapLink.classList.remove("hidden");
     } else {
@@ -1069,15 +1097,45 @@ async function upload(ev) {
 }
 
 // ---- mods ---------------------------------------------------------------------------------------
+const selectedMods = new Set();
+
+function updateModBulkBar() {
+  const n = selectedMods.size;
+  $("mods-bulk").classList.toggle("hidden", n === 0);
+  $("mods-sel-count").textContent = tr("mods_selected", { n });
+}
+
 async function loadMods() {
   let r;
   try { r = await api("/api/mods"); } catch (e) { return fail(e); }
+  selectedMods.clear();
   $("mods-path").textContent = r.path || "";
   const active = r.mods.filter((m) => m.enabled).length;
   $("mcount").textContent = tr("mcount", { active, total: r.mods.length });
-  const head = h("tr", {}, [tr("th_status"), tr("th_name"), tr("th_version"), tr("th_items"), tr("th_size"), ""].map((x, i) =>
-    h("th", { class: i >= 3 && i <= 4 ? "num" : "" }, x)));
+  const allCb = h("input", {
+    type: "checkbox",
+    onchange: (e) => {
+      selectedMods.clear();
+      for (const cb of document.querySelectorAll("#mods tbody input.mod-cb")) {
+        cb.checked = e.target.checked;
+        if (cb.checked) selectedMods.add(cb.dataset.folder);
+      }
+      updateModBulkBar();
+    },
+  });
+  const head = h("tr", {},
+    h("th", {}, allCb),
+    ...[tr("th_status"), tr("th_name"), tr("th_version"), tr("th_items"), tr("th_size"), ""].map((x, i) =>
+      h("th", { class: i >= 3 && i <= 4 ? "num" : "" }, x)));
   const rows = r.mods.map((m) => h("tr", { class: m.enabled ? "" : "muted" },
+    h("td", {}, h("input", {
+      type: "checkbox", class: "mod-cb", "data-folder": m.folder,
+      onchange: (e) => {
+        if (e.target.checked) selectedMods.add(m.folder); else selectedMods.delete(m.folder);
+        allCb.checked = selectedMods.size === r.mods.length && r.mods.length > 0;
+        updateModBulkBar();
+      },
+    })),
     h("td", {}, h("span", { class: m.enabled ? "tag live" : "tag" }, tr(m.enabled ? "mod_active" : "mod_disabled"))),
     h("td", {}, h("strong", {}, m.name),
       h("div", { class: "muted mono mod-sub" },
@@ -1089,7 +1147,8 @@ async function loadMods() {
       h("button", { class: "small", onclick: () => toggleMod(m) }, tr(m.enabled ? "btn_disable" : "btn_enable")),
       h("button", { class: "small danger", onclick: () => deleteMod(m) }, tr("btn_delete")))));
   $("mods").replaceChildren(h("thead", {}, head), h("tbody", {},
-    rows.length ? rows : h("tr", {}, h("td", { class: "empty", colSpan: 6 }, tr("no_mods")))));
+    rows.length ? rows : h("tr", {}, h("td", { class: "empty", colSpan: 7 }, tr("no_mods")))));
+  updateModBulkBar();
 }
 
 async function toggleMod(m) {
@@ -1112,6 +1171,49 @@ async function deleteMod(m) {
     await api("/api/mods", { body: { action: "delete", folder: m.folder, restart, seconds: warnSeconds() } });
     banner(tr("ban_mod_deleted", { name: m.name }));
     setTimeout(loadMods, 500);
+    if (restart) refresh();
+  } catch (e) { fail(e); }
+}
+
+async function bulkToggleMods(enable) {
+  const folders = Array.from(selectedMods);
+  if (!folders.length) return;
+  const restart = $("mods-restart").checked;
+  try {
+    await api("/api/mods", { body: { action: "bulk_toggle", folders, enabled: enable, restart, seconds: warnSeconds() } });
+    const re = restart && isUp() ? "" : tr("ban_mod_next");
+    const btn = !restart && isUp() ? h("button", { class: "small", onclick: () => serverAction("restart") }, tr("restart_now")) : null;
+    banner(tr(enable ? "ban_bulk_enabled" : "ban_bulk_disabled", { n: folders.length, re }), "ok", btn);
+    setTimeout(loadMods, restart && isUp() ? 800 : 150);
+    if (restart) refresh();
+  } catch (e) { fail(e); }
+}
+
+async function bulkDeleteMods() {
+  const folders = Array.from(selectedMods);
+  if (!folders.length) return;
+  if (!await ask(tr("ask_bulk_del_mod", { n: folders.length }), { ok: tr("btn_delete"), danger: true })) return;
+  const restart = $("mods-restart").checked;
+  try {
+    await api("/api/mods", { body: { action: "bulk_delete", folders, restart, seconds: warnSeconds() } });
+    banner(tr("ban_bulk_deleted", { n: folders.length }));
+    setTimeout(loadMods, 500);
+    if (restart) refresh();
+  } catch (e) { fail(e); }
+}
+
+async function uploadMod(ev) {
+  ev.preventDefault();
+  const file = $("mod-upload-file").files[0];
+  if (!file) return banner(tr("err_choose_zip"), "bad");
+  const restart = $("mods-restart").checked && isUp();
+  try {
+    const r = await api(`/api/mods/upload?name=${encodeURIComponent(file.name)}&restart=${restart ? 1 : 0}&seconds=${warnSeconds()}`, { raw: file });
+    const re = restart ? "" : tr("ban_mod_next");
+    const btn = !restart && isUp() ? h("button", { class: "small", onclick: () => serverAction("restart") }, tr("restart_now")) : null;
+    banner(tr("ban_mod_uploaded", { name: r.name || file.name, re }), "ok", btn);
+    $("mod-upload-file").value = "";
+    setTimeout(loadMods, restart ? 800 : 200);
     if (restart) refresh();
   } catch (e) { fail(e); }
 }
@@ -1343,6 +1445,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("settings-save").onclick = saveSettings;
   $("settings-revert").onclick = loadSettings;
   $("upload-form").onsubmit = upload;
+  $("mod-upload-form").onsubmit = uploadMod;
+  $("mods-bulk-enable").onclick = () => bulkToggleMods(true);
+  $("mods-bulk-disable").onclick = () => bulkToggleMods(false);
+  $("mods-bulk-delete").onclick = bulkDeleteMods;
   $("ban-form").onsubmit = addBan;
   $("user-form").onsubmit = addUser;
   $("login-form").onsubmit = doLogin;
