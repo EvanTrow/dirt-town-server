@@ -26,9 +26,11 @@ using HSteamNetPollGroup = uint32;
 using SteamNetworkingMicroseconds = int64;
 using AppId_t = uint32;
 using PublishedFileId_t = uint64;
+using UGCQueryHandle_t = uint64;
 using UGCUpdateHandle_t = uint64;
 
 constexpr SteamAPICall_t k_uAPICallInvalid = 0;
+constexpr UGCQueryHandle_t k_UGCQueryHandleInvalid = 0xffffffffffffffffULL;
 constexpr HSteamNetConnection k_HSteamNetConnection_Invalid = 0;
 constexpr HSteamListenSocket k_HSteamListenSocket_Invalid = 0;
 

@@ -70,6 +70,8 @@ bool LoadConfig(std::string* error) {
     c.playerCap = int(s.GetInt("player_cap", c.playerCap));
     c.hideServer = s.GetBool("hide_server", c.hideServer);
     c.banFile = s.GetString("ban_file", c.banFile);
+    c.whitelistEnabled = s.GetBool("whitelist", c.whitelistEnabled);
+    c.whitelistFile = s.GetString("whitelist_file", c.whitelistFile);
     c.logFile = s.GetString("log_file", c.logFile);
     c.logMaxMb = int(s.GetInt("log_max_mb", c.logMaxMb));
     c.gnsDll = s.GetString("gns_dll", c.gnsDll);
@@ -105,6 +107,7 @@ bool LoadConfig(std::string* error) {
     c.offscreen = r.GetBool("offscreen", c.offscreen);
     c.draw = r.GetBool("draw", c.draw);
     c.maxFps = int(r.GetInt("max_fps", c.maxFps));
+    c.idleFps = int(r.GetInt("idle_fps", c.idleFps));
     c.lowSettings = r.GetBool("low_settings", c.lowSettings);
 
     const auto& mp = doc->Get("map");
@@ -112,6 +115,8 @@ bool LoadConfig(std::string* error) {
     c.mapIntervalS = std::max(1, int(mp.GetInt("interval_s", c.mapIntervalS)));
     c.mapGroundIntervalS = std::max(1, int(mp.GetInt("ground_interval_s", c.mapGroundIntervalS)));
     c.mapGroundCellM = std::clamp(mp.GetFloat("ground_cell_m", c.mapGroundCellM), 0.25, 8.0);
+
+    c.asphaltEnabled = doc->Get("asphalt").GetBool("enabled", c.asphaltEnabled);
 
     if (c.publicIp.empty()) {
         if (error) *error = "[server] public_ip is required: it is the address players reach and goes into the server ID";

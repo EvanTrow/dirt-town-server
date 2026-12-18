@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "../common/aob.h"
+#include "../common/asphalt_patch.h"
 #include "../common/crew.h"
 #include "../common/log.h"
 #include "../common/sidechannel.h"
@@ -410,9 +411,11 @@ void Init() {
     DT_INFO("dtclient %s loaded", kModVersion);
 
     dt::client::BrowserConfig browser;
+    bool asphaltEnabled = false;
     std::string err;
     if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err)) {
         g_toastsWanted = doc->Get("ui").GetBool("toasts", true);
+        asphaltEnabled = doc->Get("asphalt").GetBool("enabled", false);
         const auto& b = doc->Get("browser");
         browser.enabled = b.GetBool("enabled", true);
         std::string key = b.GetString("key", "F7");
@@ -469,6 +472,9 @@ void Init() {
     }
     DT_INFO("ready: dtserver IDs dial by address, other dials go to Steam");
     InstallCrewPatch();
+    if (asphaltEnabled) {
+        dt::asphalt::Install();
+    }
 
     // The browser's JOIN needs both dispatch imports; without them it still lists servers and
     // copies IDs for the game's JOIN box.

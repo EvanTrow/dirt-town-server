@@ -26,6 +26,8 @@ struct Config {
     int playerCap = 5;  // total seats including the hidden server player
     bool hideServer = true;  // keep the server's own figure stowed, so players never see it
     std::string banFile = "bans.txt";
+    bool whitelistEnabled = false;
+    std::string whitelistFile = "whitelist.txt";
     std::string logFile = "dtserver.log";
     int logMaxMb = 20;
     std::string gnsDll = "GameNetworkingSockets.dll";
@@ -70,6 +72,7 @@ struct Config {
                         // only compute (grains, ground) reaches the GPU; llvmpipe can carry it
     int maxFps = 30;  // offscreen frames a second (the game's own pacing; it runs at most 2 ticks a
                       // frame, so below tick_hz/2 the simulation slows). 0 = the game's 60
+    int idleFps = 0;  // offscreen FPS when 0 players are connected for >= 30 s; 0 = disabled
     bool lowSettings = true;  // offscreen: write a small window and the lowest graphics into the
                               // game's settings.machine.toml at start (less memory, less GPU work)
 
@@ -78,6 +81,9 @@ struct Config {
     int mapIntervalS = 2;         // machines and players
     int mapGroundIntervalS = 2;   // ground, trees and rocks (written only when they change)
     double mapGroundCellM = 1.0;  // ground sample spacing; coarser on big sites
+
+    // [asphalt]: optional in-memory TOML patch (common/asphalt_patch.cpp)
+    bool asphaltEnabled = false;
 
     // derived
     std::string baseDir;  // folder of the game exe, with trailing slash
@@ -116,12 +122,20 @@ void NetSetMotd(const std::string& motd);
 void NetTick();  // from the RunFrame tick
 bool NetIsHosting();
 
-// ---- bans (bans.cpp) -----------------------------------------------------------------------
+// ---- bans & whitelist (bans.cpp) -----------------------------------------------------------
 void BansLoad();
 bool BansAdd(const std::string& entry, const std::string& note);
 bool BansRemove(const std::string& entry);
 bool BansMatch(std::uint64_t steamId, std::uint32_t ip);
 std::vector<std::string> BansList();
+
+void WhitelistLoad();
+bool WhitelistEnabled();
+void WhitelistSetEnabled(bool on);
+bool WhitelistAdd(const std::string& entry, const std::string& note);
+bool WhitelistRemove(const std::string& entry);
+bool WhitelistAllowed(std::uint64_t steamId, std::uint32_t ip);
+std::vector<std::string> WhitelistList();
 
 // ---- console (console.cpp) -----------------------------------------------------------------
 void ConsoleStart();
@@ -146,6 +160,8 @@ void PatchesApply();
 std::vector<PatchStatus> PatchesStatus();
 bool PatchSetCap(int cap, std::string* detail);
 bool PatchSetHide(bool on, std::string* detail);
+bool PatchSetFps(int fps);
+int CurrentFps();
 bool OffscreenApplied();
 bool HideApplied();
 int CurrentCap();
