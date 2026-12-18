@@ -31,7 +31,9 @@ import base64
 import collections
 import datetime as dt
 import getpass
+import hashlib
 import hmac
+from http import cookies as http_cookies
 import http.server
 import ipaddress
 import json
@@ -141,7 +143,7 @@ SCHEMA = [
       "Read a few rows a frame; written only when something changed. Raise it on a big site if the tick suffers.",
       lo=1, hi=3600),
     K("map", "ground_cell_m", "float", 1.0, "Ground detail (m)",
-      "The map's ground grid. Coarser on big sites: the server keeps it under 400,000 points either way.",
+      "The map's ground grid. Coarser on big sites: the server keeps it under 1,200,000 points either way.",
       lo=0.25, hi=8),
     K("autosave", "interval_min", "int", 0, "Autosave interval (min)",
       "Not available yet (docs/re-ledger.md Q5). The game already saves every 5 minutes and as it closes.", lo=0, hi=1440),
@@ -325,6 +327,8 @@ def cfg_get(cfg: dict, key_id: str):
 
 # ---- where the game keeps its data ---------------------------------------------------------------
 def windows_to_unix(p: str) -> str:
+    if os.name == "nt":
+        return p if os.path.isabs(p) else os.path.join(GAME, p)
     m = re.match(r"^([A-Za-z]):[\\/](.*)$", p)
     if not m:
         return os.path.join(GAME, p.replace("\\", "/"))
@@ -606,8 +610,11 @@ class Supervisor:
         if p is None:
             return
         try:
-            os.killpg(p.pid, sig)
-        except (ProcessLookupError, PermissionError):
+            if os.name == "nt":
+                p.terminate()
+            else:
+                os.killpg(p.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
             pass
 
     def stop(self, seconds: int = 10, reason: str = "the server is restarting") -> None:
@@ -632,8 +639,11 @@ class Supervisor:
             p.wait(timeout=limit)
         except subprocess.TimeoutExpired:
             log("the server did not exit in time; killing it")
-            self._kill_group(signal.SIGKILL)
-            subprocess.run(["wineserver", "-k"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            self._kill_group(getattr(signal, "SIGKILL", signal.SIGTERM))
+            if os.name == "nt":
+                p.kill()
+            else:
+                subprocess.run(["wineserver", "-k"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             p.wait(timeout=30)
         with self.lock:  # let the supervise loop record the exit before anything starts again
             if self.proc is p:
@@ -1087,6 +1097,100 @@ def check_basic_auth(header_value: str | None, expected_user: str, expected_pass
     return user_ok and pass_ok
 
 
+# ---- user accounts, sessions & bot protection -----------------------------------------------------
+USERS_LOCK = threading.Lock()
+SESSIONS: dict[str, dict] = {}  # token -> {"user": str, "role": str, "exp": float}
+LOGIN_FAILS: dict[str, list[float]] = {}  # ip -> [timestamps]
+SESSION_TTL_S = 86400 * 7
+RATE_WINDOW_S = 900
+RATE_MAX_FAILS = 5
+VALID_ROLES = ("admin", "mod")
+MOD_CONSOLE_CMDS = {"say", "kick", "ban", "unban", "bans", "players", "status", "help", "map"}
+ADMIN_ONLY_PATHS = {
+    "/api/settings", "/api/game-settings", "/api/mods", "/api/level", "/api/users",
+    "/api/saves/remove", "/api/saves/restore", "/api/saves/upload",
+}
+
+
+def users_path() -> str:
+    return os.environ.get("DT_USERS_FILE") or os.path.join(GAME, "dtusers.json")
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    iters = 260000
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+    return f"pbkdf2_sha256${iters}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        alg, iters_s, salt_hex, dk_hex = stored.split("$", 3)
+        if alg != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iters_s))
+        return hmac.compare_digest(dk.hex(), dk_hex)
+    except Exception:
+        return False
+
+
+def load_users() -> dict[str, dict]:
+    p = users_path()
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict) and "hash" in v}
+    except (FileNotFoundError, OSError, ValueError):
+        pass
+    return {}
+
+
+def save_users(users: dict[str, dict]) -> None:
+    p = users_path()
+    os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(users, f, indent=2)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+def has_users() -> bool:
+    with USERS_LOCK:
+        return bool(load_users())
+
+
+def rate_check(ip: str) -> int:
+    """Return retry-after seconds if ip is locked out, else 0."""
+    now = time.time()
+    with USERS_LOCK:
+        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < RATE_WINDOW_S]
+        if arr:
+            LOGIN_FAILS[ip] = arr
+        else:
+            LOGIN_FAILS.pop(ip, None)
+        if len(arr) >= RATE_MAX_FAILS:
+            return max(1, int(RATE_WINDOW_S - (now - arr[0])))
+        return 0
+
+
+def rate_fail(ip: str) -> None:
+    now = time.time()
+    with USERS_LOCK:
+        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < RATE_WINDOW_S]
+        arr.append(now)
+        LOGIN_FAILS[ip] = arr
+
+
+def rate_clear(ip: str) -> None:
+    with USERS_LOCK:
+        LOGIN_FAILS.pop(ip, None)
+
+
 # ---- HTTP -----------------------------------------------------------------------------------------
 class HttpError(Exception):
     def __init__(self, code: int, msg: str):
@@ -1127,8 +1231,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _json(self, obj, code: int = 200) -> None:
-        self._send(code, json.dumps(obj).encode(), "application/json")
+    def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
+        self._send(code, json.dumps(obj).encode(), "application/json", extra)
 
     def _body(self, limit: int = 1 << 20) -> bytes:
         n = int(self.headers.get("Content-Length") or 0)
@@ -1147,18 +1251,93 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise HttpError(400, "send a JSON object")
         return v
 
+    def _client_ip(self) -> str:
+        peer = self.client_address[0] if self.client_address else "0.0.0.0"
+        if peer in ("127.0.0.1", "::1"):
+            xff = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            if xff:
+                return xff
+        return peer
+
+    def _session_user(self) -> tuple[str | None, str | None]:
+        raw_cookie = self.headers.get("Cookie", "")
+        if raw_cookie:
+            jar = http_cookies.SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+                m = jar.get("dt_session")
+                if m and m.value:
+                    with USERS_LOCK:
+                        s = SESSIONS.get(m.value)
+                        if s and s["exp"] > time.time():
+                            return s["user"], s["role"]
+                        if s:
+                            SESSIONS.pop(m.value, None)
+            except Exception:
+                pass
+        hdr = self.headers.get("Authorization")
+        if hdr and hdr.startswith("Basic "):
+            try:
+                dec = base64.b64decode(hdr[6:].strip(), validate=True).decode("utf-8")
+                if ":" in dec:
+                    u, pw = dec.split(":", 1)
+                    eu, ep = web_auth_config()
+                    if ep and hmac.compare_digest(u.encode(), eu.encode()) and hmac.compare_digest(pw.encode(), ep.encode()):
+                        return eu, "admin"
+                    with USERS_LOCK:
+                        rec = load_users().get(u)
+                    if rec and verify_password(pw, rec.get("hash", "")):
+                        return u, rec.get("role", "mod")
+            except (ValueError, UnicodeDecodeError):
+                pass
+        return None, None
+
+    def _cookie_header(self, token: str, max_age: int) -> str:
+        parts = [f"dt_session={token}", "Path=/", "HttpOnly", "SameSite=Lax", f"Max-Age={max_age}"]
+        if self.headers.get("X-Forwarded-Proto", "").lower() == "https":
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _require_admin(self) -> None:
+        if self._role != "admin":
+            raise HttpError(403, "admin role required")
+
     def _route(self):
-        auth_user, auth_pass = web_auth_config()
-        if auth_pass and not check_basic_auth(self.headers.get("Authorization"), auth_user, auth_pass):
-            self._send(
-                401,
-                b'{"error":"authentication required"}',
-                "application/json",
-                {"WWW-Authenticate": 'Basic realm="Dirt Town Server Manager", charset="UTF-8"'},
-            )
-            return
         url = urllib.parse.urlsplit(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
+        auth_user, auth_pass = web_auth_config()
+        users_exist = has_users()
+        self._user, self._role = None, None
+
+        # Legacy DT_WEB_PASS-only mode (no dtusers.json): preserve exact HTTP Basic Auth behavior.
+        if auth_pass and not users_exist:
+            if not check_basic_auth(self.headers.get("Authorization"), auth_user, auth_pass):
+                self._send(
+                    401,
+                    b'{"error":"authentication required"}',
+                    "application/json",
+                    {"WWW-Authenticate": 'Basic realm="Dirt Town Server Manager", charset="UTF-8"'},
+                )
+                return
+            self._user, self._role = auth_user, "admin"
+        elif users_exist:
+            public_get = self.command in ("GET", "HEAD") and (
+                url.path in STATIC_FILES or url.path.startswith("/fonts/") or url.path == "/api/auth/me"
+            )
+            public_post = self.command == "POST" and url.path in ("/api/auth/login", "/api/auth/logout")
+            if not (public_get or public_post):
+                u, role = self._session_user()
+                if not u:
+                    self._json({"error": "authentication required"}, 401)
+                    return
+                self._user, self._role = u, role
+                if url.path in ADMIN_ONLY_PATHS and role != "admin":
+                    self._json({"error": "admin role required"}, 403)
+                    return
+        else:
+            # Local open mode (no users file and no DT_WEB_PASS).
+            self._user, self._role = None, "admin"
+
         try:
             if self.command in ("GET", "HEAD"):
                 if url.path in STATIC_FILES:
@@ -1206,6 +1385,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             server, err = SUP.status, SUP.status_error
         self._json({"now": time.time(), "version": VERSION, "process": proc, "usage": SUP.usage, "server": server,
                     "console_error": err, "metrics": game_metrics(cfg),
+                    "map_port": int(os.environ.get("DT_MAP_PORT", "8090")) if env_flag("DT_MAP", True) else 0,
                     "config": {"name": cfg_get(cfg, "server.name"), "public_ip": cfg_get(cfg, "server.public_ip"),
                                "game_port": cfg_get(cfg, "server.game_port"), "site": cfg_get(cfg, "host.site"),
                                "site_label": dict(BUILTIN_SITES).get(cfg_get(cfg, "host.site"), ""),
@@ -1223,8 +1403,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif action == "restart":
             SUP.run_job("restarting the server", lambda: (SUP.stop(seconds, reason), SUP.start()))
         elif action == "kill":
+            self._require_admin()
             SUP.kill()
         elif action == "auto_restart":
+            self._require_admin()
             SUP.auto_restart = bool(b.get("on"))
         else:
             raise HttpError(400, "action: start, stop, restart, kill or auto_restart")
@@ -1234,6 +1416,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         line = str(self._json_body().get("line", "")).strip()
         if not line:
             raise HttpError(400, "empty command")
+        if self._role != "admin" and line.split()[0].lower() not in MOD_CONSOLE_CMDS:
+            raise HttpError(403, "command requires admin role")
         if not SUP.running():
             raise HttpError(409, "the server is not running")
         self._json({"reply": console_call(*SUP.console_cfg, line)})
@@ -1464,6 +1648,239 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 "the server is restoring a save")
         self._json({"ok": True, "as": target})
 
+    # -- mods
+    @staticmethod
+    def _mod_info(folder: str, path: str, enabled: bool) -> dict:
+        info = {"folder": folder, "id": folder, "name": folder, "author": "", "version": "",
+                "items": 0, "size": 0, "enabled": enabled, "workshop": folder.isdigit(), "valid": False}
+        toml_path = os.path.join(path, "mod.toml")
+        if os.path.isfile(toml_path):
+            try:
+                with open(toml_path, "rb") as f:
+                    d = tomllib.load(f)
+                info["valid"] = True
+                info["id"] = str(d.get("id") or folder)
+                info["name"] = str(d.get("name") or folder)
+                info["author"] = str(d.get("author") or "")
+                if d.get("version") is not None:
+                    info["version"] = str(d.get("version"))
+                items = d.get("item")
+                if isinstance(items, list):
+                    info["items"] = len(items)
+            except Exception:
+                pass
+        total = 0
+        for root, _, files in os.walk(path):
+            for fn in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, fn))
+                except OSError:
+                    pass
+        info["size"] = total
+        return info
+
+    def get_api_mods(self, q):
+        home = self._home()
+        mods = []
+        for sub, enabled in (("mods", True), ("mods_disabled", False)):
+            base = os.path.join(home, sub)
+            if not os.path.isdir(base):
+                continue
+            for entry in sorted(os.listdir(base)):
+                full = os.path.join(base, entry)
+                if os.path.isdir(full) and os.path.isfile(os.path.join(full, "mod.toml")):
+                    mods.append(self._mod_info(entry, full, enabled))
+        mods.sort(key=lambda m: (not m["enabled"], m["name"].lower(), m["folder"].lower()))
+        self._json({"path": os.path.join(home, "mods"), "mods": mods})
+
+    def post_api_mods(self, q):
+        b = self._json_body()
+        home = self._home()
+        action = str(b.get("action", ""))
+        folder = str(b.get("folder", "")).strip()
+        if not folder or folder in (".", "..") or not re.match(r"^[A-Za-z0-9._-]+$", folder):
+            raise HttpError(400, "invalid mod folder")
+        restart = bool(b.get("restart", False))
+        seconds = max(0, min(int(b.get("seconds", 10)), 600))
+        active_dir = os.path.join(home, "mods")
+        disabled_dir = os.path.join(home, "mods_disabled")
+
+        if action == "toggle":
+            enable = bool(b.get("enabled"))
+            src = os.path.join(disabled_dir if enable else active_dir, folder)
+            dst_dir = active_dir if enable else disabled_dir
+            dst = os.path.join(dst_dir, folder)
+            if not os.path.isdir(src):
+                raise HttpError(404, "mod not found")
+            if os.path.exists(dst):
+                raise HttpError(409, "target mod folder already exists")
+
+            def op():
+                os.makedirs(dst_dir, exist_ok=True)
+                shutil.move(src, dst)
+                log(f"mod {folder} {'enabled' if enable else 'disabled'}")
+
+            title = f"{'enabling' if enable else 'disabling'} mod {folder}"
+        elif action == "delete":
+            src = os.path.join(active_dir, folder)
+            if not os.path.isdir(src):
+                src = os.path.join(disabled_dir, folder)
+            if not os.path.isdir(src):
+                raise HttpError(404, "mod not found")
+
+            def op():
+                shutil.rmtree(src)
+                log(f"mod {folder} deleted")
+
+            title = f"deleting mod {folder}"
+        else:
+            raise HttpError(400, "action: toggle or delete")
+
+        if restart and SUP.running():
+            SUP.with_server_stopped(title, op, True, seconds, "the server is updating mods")
+        else:
+            op()
+        self._json({"ok": True, "restarted": bool(restart and SUP.running())})
+
+    # -- auth & users
+    def get_api_auth_me(self, q):
+        u, role = self._session_user() if has_users() else (self._user, self._role)
+        _, auth_pass = web_auth_config()
+        users_exist = has_users()
+        self._json({
+            "auth_required": bool(users_exist or auth_pass),
+            "has_users": users_exist,
+            "user": u,
+            "role": role if u else (None if users_exist else "admin"),
+        })
+
+    def post_api_auth_login(self, q):
+        ip = self._client_ip()
+        retry = rate_check(ip)
+        if retry:
+            self._json({"error": f"too many failed logins; try again in {retry} s", "retry_after": retry},
+                       429, {"Retry-After": str(retry)})
+            return
+        b = self._json_body()
+        # Hidden honeypot field: bots fill it, humans never see it.
+        if str(b.get("website", "")).strip():
+            rate_fail(ip)
+            time.sleep(0.4)
+            raise HttpError(401, "invalid credentials")
+        username = str(b.get("username", "")).strip()
+        password = str(b.get("password", ""))
+        ok_role = None
+        eu, ep = web_auth_config()
+        if ep and hmac.compare_digest(username.encode(), eu.encode()) and hmac.compare_digest(password.encode(), ep.encode()):
+            ok_role = "admin"
+        else:
+            with USERS_LOCK:
+                rec = load_users().get(username)
+            if rec and verify_password(password, rec.get("hash", "")):
+                ok_role = rec.get("role", "mod")
+        if not ok_role:
+            rate_fail(ip)
+            time.sleep(0.4)
+            raise HttpError(401, "invalid credentials")
+        rate_clear(ip)
+        tok = secrets.token_urlsafe(32)
+        with USERS_LOCK:
+            now = time.time()
+            for k in [k for k, v in SESSIONS.items() if v["exp"] <= now]:
+                SESSIONS.pop(k, None)
+            SESSIONS[tok] = {"user": username, "role": ok_role, "exp": now + SESSION_TTL_S}
+        log(f"web login: {username} ({ok_role}) from {ip}")
+        self._json({"ok": True, "user": username, "role": ok_role}, 200,
+                   {"Set-Cookie": self._cookie_header(tok, SESSION_TTL_S)})
+
+    def post_api_auth_logout(self, q):
+        raw_cookie = self.headers.get("Cookie", "")
+        if raw_cookie:
+            jar = http_cookies.SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+                m = jar.get("dt_session")
+                if m and m.value:
+                    with USERS_LOCK:
+                        SESSIONS.pop(m.value, None)
+            except Exception:
+                pass
+        self._json({"ok": True}, 200, {"Set-Cookie": self._cookie_header("", 0)})
+
+    def get_api_users(self, q):
+        self._require_admin()
+        with USERS_LOCK:
+            users = load_users()
+        out = [{"username": k, "role": v.get("role", "mod"), "created": v.get("created", 0)}
+               for k, v in sorted(users.items(), key=lambda kv: kv[0].lower())]
+        self._json({"users": out, "path": users_path()})
+
+    def post_api_users(self, q):
+        self._require_admin()
+        b = self._json_body()
+        action = str(b.get("action", ""))
+        username = str(b.get("username", "")).strip()
+        if not re.match(r"^[A-Za-z0-9_.-]{2,32}$", username):
+            raise HttpError(400, "username must be 2-32 chars (letters, digits, _ . -)")
+        with USERS_LOCK:
+            users = load_users()
+            if action == "add":
+                if username in users:
+                    raise HttpError(409, "user already exists")
+                password = str(b.get("password", ""))
+                if len(password) < 8:
+                    raise HttpError(400, "password must be at least 8 characters")
+                role = str(b.get("role", "mod"))
+                if role not in VALID_ROLES:
+                    raise HttpError(400, "role: admin or mod")
+                if not users:
+                    role = "admin"  # first user is always admin
+                users[username] = {"hash": hash_password(password), "role": role, "created": int(time.time())}
+                save_users(users)
+                log(f"web user added: {username} ({role})")
+            elif action == "passwd":
+                if username not in users:
+                    raise HttpError(404, "user not found")
+                password = str(b.get("password", ""))
+                if len(password) < 8:
+                    raise HttpError(400, "password must be at least 8 characters")
+                users[username]["hash"] = hash_password(password)
+                save_users(users)
+                log(f"web user password changed: {username}")
+            elif action == "role":
+                if username not in users:
+                    raise HttpError(404, "user not found")
+                role = str(b.get("role", ""))
+                if role not in VALID_ROLES:
+                    raise HttpError(400, "role: admin or mod")
+                if users[username].get("role") == "admin" and role != "admin":
+                    admins = sum(1 for v in users.values() if v.get("role") == "admin")
+                    if admins <= 1:
+                        raise HttpError(400, "cannot demote the last admin")
+                users[username]["role"] = role
+                save_users(users)
+                for s in SESSIONS.values():
+                    if s["user"] == username:
+                        s["role"] = role
+                log(f"web user role changed: {username} -> {role}")
+            elif action == "delete":
+                if username not in users:
+                    raise HttpError(404, "user not found")
+                if username == self._user:
+                    raise HttpError(400, "cannot delete your own account")
+                if users[username].get("role") == "admin":
+                    admins = sum(1 for v in users.values() if v.get("role") == "admin")
+                    if admins <= 1:
+                        raise HttpError(400, "cannot delete the last admin")
+                users.pop(username)
+                save_users(users)
+                for k in [k for k, v in SESSIONS.items() if v["user"] == username]:
+                    SESSIONS.pop(k, None)
+                log(f"web user deleted: {username}")
+            else:
+                raise HttpError(400, "action: add, passwd, role or delete")
+        self._json({"ok": True})
+
     # -- bans
     def get_api_bans(self, q):
         if SUP.running():
@@ -1563,10 +1980,12 @@ def main() -> int:
     httpd = Server((bind, port), Handler)
     threading.Thread(target=httpd.serve_forever, name="http", daemon=True).start()
     auth_user, auth_pass = web_auth_config()
-    if auth_pass:
+    if has_users():
+        log(f"web manager {VERSION} on http://{bind}:{port}/ (user accounts enabled via {users_path()}; use TLS/proxy for public access)")
+    elif auth_pass:
         log(f"web manager {VERSION} on http://{bind}:{port}/ (HTTP Basic Auth enabled for user '{auth_user}'; use TLS/proxy for public access)")
     else:
-        log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: put a proxy with one in front)")
+        log(f"web manager {VERSION} on http://{bind}:{port}/ (no password: put a proxy with one in front or add an admin in the Users tab)")
     dtmap.start(GAME, map_status)
 
     done = threading.Event()

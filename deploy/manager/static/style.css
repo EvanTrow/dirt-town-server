@@ -69,6 +69,23 @@ a { color: var(--red); }
   border-color: var(--board-muted); }
 .top input:not([type=checkbox]) { background: var(--paper); }
 
+.lang-switch { display: inline-flex; border: 2px solid var(--board-muted); margin-right: 4px; }
+.lang-switch button { background: transparent; color: var(--board-muted); border: 0; padding: 5px 9px 4px;
+  font: 700 12px/1 var(--mono); letter-spacing: .06em; cursor: pointer; }
+.lang-switch button:hover { background: #ffffff14; color: var(--board-ink); }
+.lang-switch button[aria-pressed="true"] { background: #f2c21b; color: var(--ink); }
+.lang-switch button:focus-visible { outline: 2px solid #f2c21b; outline-offset: -2px; }
+.user-badge { color: var(--board-ink); font: 700 12.5px/1 var(--mono); padding: 4px 8px;
+  border: 1.5px solid var(--board-muted); text-transform: uppercase; }
+.login-screen { position: fixed; inset: 0; background: var(--board); display: flex; align-items: center;
+  justify-content: center; padding: 20px; z-index: 200; }
+.login-card { width: 100%; max-width: 380px; }
+.login-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-weight: 700; }
+.login-err { background: var(--chit); color: var(--red); border: 2px solid var(--red); padding: 8px 10px;
+  font-size: 13.5px; margin: 8px 0; }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.mod-sub { font-size: 12px; }
+
 /* status: a rubber stamp, like the operator's stamp on the start screen */
 .pill { font: 700 12.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; padding: 5px 9px 4px;
   background: var(--paper); color: var(--muted); border: 2px solid currentColor; box-shadow: inset 0 0 0 2px var(--paper),
@@ -82,6 +99,8 @@ nav a { padding: 9px 14px 7px; color: var(--board-muted); text-decoration: none;
   text-transform: uppercase; letter-spacing: .04em; border-bottom: 3px solid transparent; white-space: nowrap; }
 nav a:hover { color: var(--board-ink); }
 nav a.active { color: var(--board-ink); border-bottom-color: #f2c21b; }
+nav a.map-link { margin-left: auto; color: #f2c21b; }
+nav a.map-link:hover { color: #ffe066; border-bottom-color: #f2c21b; }
 
 main { padding: 18px 20px 100px; max-width: 1200px; margin: 0 auto; }
 .tab { display: none; }

@@ -55,7 +55,7 @@ struct MapField {
     const char* name;
     std::uintptr_t* value;
     unsigned parts;  // what needs it
-    Locator locs[2];
+    Locator locs[3];
 };
 constexpr int kWrittenForBuild = 27184849;
 
@@ -891,7 +891,7 @@ void StartGround(std::uintptr_t game) {
     }
     double want = std::max(0.25, Cfg().mapGroundCellM);
     p.step = std::max<std::uint32_t>(1, std::uint32_t(std::lround(want / p.g.cell)));
-    while (std::uint64_t((p.g.w + p.step - 1) / p.step) * ((p.g.h + p.step - 1) / p.step) > 400000) ++p.step;
+    while (std::uint64_t((p.g.w + p.step - 1) / p.step) * ((p.g.h + p.step - 1) / p.step) > 1200000) ++p.step;
     p.w = (p.g.w + p.step - 1) / p.step;
     p.h = (p.g.h + p.step - 1) / p.step;
     p.y.assign(std::size_t(p.w) * p.h, NAN);

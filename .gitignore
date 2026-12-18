@@ -6,3 +6,4 @@ dirttown.exe
 shaders/
 *.log
 __pycache__/
+dtusers.json

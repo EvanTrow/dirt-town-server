@@ -10,22 +10,32 @@
 <body>
 <header class="top">
   <div class="brand">
-    <h1 id="title">Site map</h1>
-    <span id="pill" class="pill">loading</span>
+    <h1 id="title" data-i18n="title">Site map</h1>
+    <span id="pill" class="pill" data-i18n="loading">loading</span>
   </div>
   <div class="controls">
-    <button id="view-top" type="button" aria-pressed="false" title="Look straight down (T)">Top-down</button>
-    <button id="view-reset" type="button" title="Back to the whole site (R)">Whole site</button>
-    <button id="list-toggle" type="button" aria-expanded="true">List</button>
+    <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang_label">
+      <button type="button" id="lang-de" data-lang="de" aria-pressed="false">DE</button>
+      <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+    </div>
+    <select id="poll-rate" class="poll-select" aria-label="Refresh interval" data-i18n-aria="poll_aria" title="Refresh interval" data-i18n-title="poll_aria">
+      <option value="5000">5 s</option>
+      <option value="10000" selected>10 s</option>
+      <option value="30000">30 s</option>
+      <option value="0" data-i18n="poll_pause">Pause</option>
+    </select>
+    <button id="view-top" type="button" aria-pressed="false" title="Look straight down (T)" data-i18n="top_down" data-i18n-title="top_down_title">Top-down</button>
+    <button id="view-reset" type="button" title="Back to the whole site (R)" data-i18n="whole_site" data-i18n-title="whole_site_title">Whole site</button>
+    <button id="list-toggle" type="button" aria-expanded="true" data-i18n="list">List</button>
   </div>
 </header>
 <div class="stage">
-  <aside id="list" class="list" aria-label="Players and machines">
-    <h3>Players</h3>
-    <ul id="players"><li class="muted">none</li></ul>
-    <h3>Machines</h3>
-    <ul id="machines"><li class="muted">none</li></ul>
-    <p class="note">Drag to turn, right-drag to move, scroll to zoom. Click a name to go to it.</p>
+  <aside id="list" class="list" aria-label="Players and machines" data-i18n-aria="list_aria">
+    <h3 data-i18n="players">Players</h3>
+    <ul id="players"><li class="muted" data-i18n="none">none</li></ul>
+    <h3 data-i18n="machines">Machines</h3>
+    <ul id="machines"><li class="muted" data-i18n="none">none</li></ul>
+    <p class="note" data-i18n="hint">Drag to turn, right-drag to move, scroll to zoom. Click a name to go to it.</p>
   </aside>
   <div id="view" class="view">
     <div id="banner" class="banner hidden" role="status"></div>
