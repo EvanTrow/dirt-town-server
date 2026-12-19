@@ -1,8 +1,21 @@
-# Dirt Town dedicated server
+# Dirt Town dedicated server (T26 Fork)
+
+> **Fork & Credits:** Maintained by **[Thodde26](https://github.com/Thodde26)** with AI assistance from **Google Gemini (Antigravity)**, based on the original [EvanTrow/dirt-town-server](https://github.com/EvanTrow/dirt-town-server) project.
 
 An always-on Dirt Town server. No player has to host, so the session doesn't end when someone quits.
 
 The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and join from the server browser the mod draws in the game (**F7**), or by server ID. Links between players still use Steam.
+
+### What's new in the T26 Fork (`v0.5.0-t26.4`)
+- **Current Steam Build Support:** Verified for Dirt Town `staging3` Build **`27489676`** (network version `216`), including all **41/41** `dtmap` memory offsets.
+- **Webpanel (`dtmanager.py`) Upgrades:**
+  - Bilingual **EN / DE** interface (English default) with synchronized language toggle on the 3D Map.
+  - **User Management & Security:** `dtusers.json` with PBKDF2-SHA256 (260k iterations + salt), `admin` / `mod` roles, `HttpOnly` session cookies, IP rate-limiting, honeypot field, and **first-run local-only admin setup lock** (`127.0.0.1`).
+  - **Mod Manager:** Enable/disable (`mods/` ↔ `mods_disabled/`), bulk actions, and Zip-Slip-safe `.zip` upload (up to 256 MB) with automatic duplicate cleanup.
+  - **Discord Webhook & Backup Helper settings** (`t26-helper.toml`) and optional `[asphalt]` toggle in Settings.
+  - **Windows Native Support:** Fixed Wine `Z:` path prefix crash on custom `.toml` sites and displays clean site names (`name = "..."`) in both the Webpanel and in-game server browser.
+- **High-Detail 3D Site Map (`dtmap`):** Raised terrain cap to `1,200,000` points (`1.0 m` ground detail on Valley), configurable browser refresh (`5 s / 10 s / 30 s / Pause`), and `DT_MAP_URL` reverse-proxy support (Caddy HTTPS).
+- **Networking & Server Operations:** Optional `[net]` GNS transport tuning (`send_rate_min`, `send_rate_max`, `send_buffer_size`, `nagle_time_us`), whitelist & CIDR bans, idle FPS power-save mode (`idle_fps`), and flicker-free double-buffered client toasts (`version.dll`).
 
 - The plan is in [PLAN.md](PLAN.md).
 - The review of that plan, and what changed because of it, is in [docs/plan-review.md](docs/plan-review.md).
@@ -29,7 +42,7 @@ The web manager's Overview page, with the server's state, performance and player
 
 On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux/` (runbook).
 
-**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/EvanTrow/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example`, `INSTALL.txt`, which has these steps, and `FONT-LICENSES.md`. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
+**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/Thodde26/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example`, `INSTALL.txt`, which has these steps, and `FONT-LICENSES.md`. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
 
 1. Quit Dirt Town.
 2. In Steam, right-click Dirt Town, then choose **Manage → Browse local files**. This opens the game folder (the one with `dirttown.exe`).
@@ -41,7 +54,7 @@ On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux
 
 **Versions.** The server and the client mod share one version number (`common/version.h`) and are released together. A server lets in only `dtclient` of its own version. It turns any other client away, and the game shows why ("Removed from the server: this server needs dtclient 0.5.0 and you have 0.4.0. Update the client mod: ..."). Older clients show this too. The browser marks such a server "needs dtclient X" and refuses to join it.
 
-Mods are not supported. The server and every player run the plain game from Steam, on the same version. The game refuses a join when the player's game data differs from the host's ("your game data differs from the host's").
+**Mods.** The game itself checks that every player has matching game data and Format-2 mods (`mods/`). In this fork, the Webpanel includes a **Mods** tab to upload `.zip` mods and enable/disable them (`mods/` ↔ `mods_disabled/`). All players connecting to a modded server must have the exact same enabled mods installed locally (e.g. via Steam Workshop or `%APPDATA%\Dirt Town\<id>\mods\`).
 
 **Joining.** Press **F7** in the game to open the server browser. It draws over the game window, in windowed and borderless play.
 
@@ -201,6 +214,9 @@ Outputs in `build\`:
 - `version.dll`: the client mod, with the in-game server browser
 - `dt_tests.exe`: unit tests, also run by the script
 
-## Ownership
+## Ownership & Credits
 
 Run the server from a copy you own, and never distribute the game's files. The shim replaces Steam only on the server. Every player still runs the game from Steam.
+
+- **Upstream project:** [EvanTrow/dirt-town-server](https://github.com/EvanTrow/dirt-town-server)
+- **T26 Fork & Windows/Webpanel/Map/Netcode extensions:** [Thodde26](https://github.com/Thodde26) (developed with **Google Gemini / Antigravity**)
