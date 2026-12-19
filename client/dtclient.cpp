@@ -39,6 +39,7 @@
 #include "../common/toml_lite.h"
 #include "../common/version.h"
 #include "browser.h"
+#include "switcher.h"
 #include "toast.h"
 
 using namespace dt::steam;
@@ -399,8 +400,11 @@ unsigned KeyCode(const std::string& name) {
         if (f >= 1 && f <= 12) return unsigned(VK_F1 + f - 1);
     }
     static const std::map<std::string, unsigned> named = {
-        {"insert", VK_INSERT}, {"home", VK_HOME},   {"end", VK_END},         {"pageup", VK_PRIOR},
-        {"pagedown", VK_NEXT}, {"pause", VK_PAUSE}, {"scrolllock", VK_SCROLL}};
+        {"tab", VK_TAB},           {"insert", VK_INSERT},     {"home", VK_HOME},       {"end", VK_END},
+        {"pageup", VK_PRIOR},      {"pagedown", VK_NEXT},     {"pause", VK_PAUSE},     {"scrolllock", VK_SCROLL},
+        {"numpad+", VK_ADD},       {"num+", VK_ADD},          {"add", VK_ADD},
+        {"numpad-", VK_SUBTRACT},  {"num-", VK_SUBTRACT},     {"subtract", VK_SUBTRACT},
+        {"numpad*", VK_MULTIPLY},  {"num*", VK_MULTIPLY},     {"numpad/", VK_DIVIDE},  {"num/", VK_DIVIDE}};
     auto it = named.find(n);
     return it == named.end() ? 0 : it->second;
 }
@@ -411,6 +415,7 @@ void Init() {
     DT_INFO("dtclient %s loaded", kModVersion);
 
     dt::client::BrowserConfig browser;
+    dt::client::SwitcherConfig switcher;
     bool asphaltEnabled = false;
     std::string err;
     if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err)) {
@@ -428,9 +433,30 @@ void Init() {
         browser.scale = b.GetFloat("scale", 1.0);
         if (!(browser.scale >= 0.5 && browser.scale <= 3.0)) browser.scale = 1.0;
         browser.listPath = b.GetString("servers", "");
+
+        const auto& sw = doc->Get("switcher");
+        switcher.enabled = sw.GetBool("enabled", true);
+        std::string swKey = sw.GetString("key", "Numpad+");
+        if (unsigned vk = KeyCode(swKey)) {
+            switcher.key = vk;
+            switcher.keyName = swKey;
+        } else {
+            DT_WARN("[switcher] key = \"%s\" is not a key the switcher knows; using Numpad+", swKey.c_str());
+        }
+        std::string swPrev = sw.GetString("prev_key", "Numpad-");
+        if (swPrev.empty()) {
+            switcher.prevKey = 0;
+            switcher.prevKeyName.clear();
+        } else if (unsigned vk = KeyCode(swPrev)) {
+            switcher.prevKey = vk;
+            switcher.prevKeyName = swPrev;
+        } else {
+            DT_WARN("[switcher] prev_key = \"%s\" is not a key the switcher knows; using Numpad-", swPrev.c_str());
+        }
     }
     browser.toasts = g_toastsWanted;
     browser.gameDir = dir;
+    switcher.toasts = g_toastsWanted;
 
     HMODULE steam = GetModuleHandleA("steam_api64.dll");
     if (!steam) {
@@ -500,6 +526,7 @@ void Init() {
         }
     }
     dt::client::BrowserStart(browser);
+    dt::client::SwitcherInstall(switcher);
 }
 
 }  // namespace

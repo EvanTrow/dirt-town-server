@@ -51,6 +51,7 @@ add_library(dtclient SHARED
   client/dtclient.rc
   client/look.cpp
   client/serverlist.cpp
+  client/switcher.cpp
   client/toast.cpp
   client/version_proxy.cpp)
 target_link_libraries(dtclient PRIVATE dt_common ws2_32 shell32 gdiplus)

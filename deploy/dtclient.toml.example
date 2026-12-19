@@ -14,3 +14,15 @@ scale = 1.0
 # Where the server list is kept. Empty = %APPDATA%\Dirt Town\dtservers.toml, which game updates
 # and reinstalls leave alone.
 servers = ""
+
+[switcher]
+# Quick vehicle switcher (cycle through your own unoccupied vehicles).
+enabled = true
+# Keys to cycle vehicles forward / backward.
+# Supported: Numpad+, Numpad-, Numpad*, Numpad/, F1-F12, Insert, Home, End, PageUp, PageDown, Pause, ScrollLock, Tab.
+key = "Numpad+"
+prev_key = "Numpad-"
+
+[asphalt]
+# Optional T26 asphalt material patch (must match the server's [asphalt] setting).
+enabled = false

@@ -20,6 +20,8 @@ player_cap = 5
 # (Q14). The console's 'hide on|off' switches it while running.
 hide_server = true
 ban_file = "bans.txt"
+whitelist = false
+whitelist_file = "whitelist.txt"
 log_file = "dtserver.log"
 log_max_mb = 20
 gns_dll = "GameNetworkingSockets.dll"
@@ -64,6 +66,8 @@ draw = false
 # Offscreen frames a second. The game runs at most 2 ticks a frame, so keep this at least half of
 # the game's tick_hz (60), or the simulation slows. 0 = the game's own 60.
 max_fps = 30
+# Power-save FPS when 0 players are connected for 30 s (0 = disabled). Snaps back on join.
+idle_fps = 10
 # Offscreen: write a small window and the lowest graphics into the game's settings at every start.
 low_settings = true
 
@@ -92,6 +96,10 @@ interval_min = 0
 # The site map: the server writes what the game holds into <data_dir>/dtmap/ for dtmap.py, a
 # read-only 3D page of the site (dtmanager serves it on DT_MAP_PORT, 8090).
 enabled = true
-interval_s = 2            # machines and players
-ground_interval_s = 2     # ground, trees and rocks; read a few rows a frame, written only when changed
-ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 400,000 points
+interval_s = 10           # machines and players
+ground_interval_s = 30    # ground, trees and rocks; read a few rows a frame, written only when changed
+ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 1,200,000 points
+
+[asphalt]
+# Optional T26 asphalt material patch (requires a matching asphalt paver mod + dtclient asphalt patch).
+enabled = false

@@ -15,7 +15,10 @@ The server is the real game, running as host with a replacement `steam_api64.dll
   - **Discord Webhook & Backup Helper settings** (`t26-helper.toml`) and optional `[asphalt]` toggle in Settings.
   - **Windows Native Support:** Fixed Wine `Z:` path prefix crash on custom `.toml` sites and displays clean site names (`name = "..."`) in both the Webpanel and in-game server browser.
 - **High-Detail 3D Site Map (`dtmap`):** Raised terrain cap to `1,200,000` points (`1.0 m` ground detail on Valley), configurable browser refresh (`5 s / 10 s / 30 s / Pause`), and `DT_MAP_URL` reverse-proxy support (Caddy HTTPS).
-- **Networking & Server Operations:** Optional `[net]` GNS transport tuning (`send_rate_min`, `send_rate_max`, `send_buffer_size`, `nagle_time_us`), whitelist & CIDR bans, idle FPS power-save mode (`idle_fps`), and flicker-free double-buffered client toasts (`version.dll`).
+- **Client Mod (`dtclient` / `version.dll`) Upgrades:**
+  - **In-Game Vehicle Switcher:** Cycle through your own & free unseated vehicles in both Singleplayer and Multiplayer using **`Numpad+`** / **`Numpad-`** (configurable via `[switcher]` in `dtclient.toml`), while protecting vehicles owned by other players.
+  - **Flicker-free double-buffered toasts** and **`check-client.bat`** helper script to verify `version.dll`, latest GitHub release & `dtclient.log`.
+- **Networking & Server Operations:** Optional `[net]` GNS transport tuning (`send_rate_min`, `send_rate_max`, `send_buffer_size`, `nagle_time_us`), whitelist & CIDR bans, idle FPS power-save mode (`idle_fps`), auto-waiting Admin Console (`console.ps1 -WaitForServer`), and `mods_disabled`-aware `sync-mods.ps1`.
 
 - The plan is in [PLAN.md](PLAN.md).
 - The review of that plan, and what changed because of it, is in [docs/plan-review.md](docs/plan-review.md).
@@ -42,13 +45,13 @@ The web manager's Overview page, with the server's state, performance and player
 
 On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux/` (runbook).
 
-**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/Thodde26/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example`, `INSTALL.txt`, which has these steps, and `FONT-LICENSES.md`. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
+**Players.** The client mod is one file, `version.dll`. Windows loads it from the game folder when the game starts. Download `dtclient-<version>.zip` from the [latest release](https://github.com/Thodde26/dirt-town-server/releases/latest). It holds `version.dll`, `dtclient.toml.example`, `check-client.bat` / `check-client.ps1`, `INSTALL.txt`, and `FONT-LICENSES.md`. The browser and its notes print in the game's own fonts, Roboto and Courier Prime, which `version.dll` carries under their open licenses ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)).
 
 1. Quit Dirt Town.
 2. In Steam, right-click Dirt Town, then choose **Manage → Browse local files**. This opens the game folder (the one with `dirttown.exe`).
 3. Copy `version.dll` from the zip into that folder. If you built it yourself, it is `build\version.dll`. If Windows asks, replace the old copy.
-4. Optional: copy `dtclient.toml.example` (in the zip, or `deploy\` in this repo) there as `dtclient.toml` to change the browser's key or size, or to turn off the toasts.
-5. Start the game from Steam, then press **F7** at the main menu.
+4. Optional: copy `dtclient.toml.example` (in the zip, or `deploy\` in this repo) there as `dtclient.toml` to change the browser's key or size, customize the `[switcher]` keys (`Numpad+` / `Numpad-` by default), or turn off the toasts.
+5. Start the game from Steam, then press **F7** at the main menu (and **`Numpad+`** / **`Numpad-`** in-game to cycle vehicles).
 
 `dtclient.log` in the game folder shows that the mod loaded. To update, copy the new `version.dll` over the old one. To uninstall, delete `version.dll` (and `dtclient.toml`). Steam's "verify files" and game updates leave the file alone, but a reinstall of the game deletes it: copy it again. On Steam Deck or Proton, add the launch option `WINEDLLOVERRIDES="version=n,b" %command%`.
 
