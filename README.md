@@ -6,7 +6,8 @@ An always-on Dirt Town server. No player has to host, so the session doesn't end
 
 The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and join from the server browser the mod draws in the game (**F7**), or by server ID. Links between players still use Steam.
 
-### What's new in the T26 Fork (`v0.5.0-t26.4`)
+## What's new in the T26 Fork (`v0.5.0-t26.4`)
+
 - **Current Steam Build Support:** Verified for Dirt Town `staging3` Build **`27489676`** (network version `216`), including all **41/41** `dtmap` memory offsets.
 - **Webpanel (`dtmanager.py`) Upgrades:**
   - Bilingual **EN / DE** interface (English default) with synchronized language toggle on the 3D Map.
@@ -83,7 +84,7 @@ The image in `deploy/docker/` runs the server on a Linux host, with or without a
 
 The game simulates soil and water in GPU compute shaders. With `[render] draw = false` (the default) that is all the GPU does, and Mesa's llvmpipe runs it on the CPU: about 4 cores at `LP_NUM_THREADS=8` for Flower Hill. The cost grows with the site: Valley runs at about a seventh of normal speed on the CPU (ledger Q10). A Vulkan GPU takes the load off the CPU. On an Intel Arc A770, Flower Hill uses 0.3 cores and 2.5% of the GPU, and Valley runs at full speed on 0.5 cores. The image holds no game files. You mount the server's game folder into it.
 
-**Host requirements:**
+### Host requirements
 
 - **No GPU:** nothing. Plan on 4 cores and 6 GB of memory for the server.
 - **NVIDIA:** the proprietary driver and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Run `sudo nvidia-ctk runtime configure --runtime=docker`, then restart Docker. Use `compose.nvidia.yaml`.
@@ -127,7 +128,7 @@ docker compose stop                 # warns players, kicks them, closes the game
 
 The page has no password and serves plain HTTP: anyone who reaches port 8080 controls the server. Put a reverse proxy with a password and TLS in front (nginx with `auth_basic`, say), publish 8080 only to that proxy (`DT_WEB_BIND`), and raise the proxy's upload limit for save uploads (nginx: `client_max_body_size 64m;`, since its default 1 MB is smaller than a save). Changes need an `X-DT` header, which other sites' pages cannot send. `DT_WEB=0` runs the server without the manager, as before.
 
-**How it runs:**
+### How it runs
 
 - **Ports:** UDP `27015` (game) and `27016` (browser queries) are published, TCP `8080` for the web manager and TCP `8090` for the site map. Host and container ports must be the same for the UDP ports, because the port is part of the server ID.
 - **Console:** stays on the container's loopback. Reach it with `docker compose exec dtserver dtctl …`. Set `DTCTL_PASSWORD` in `.env` if `control_password` is set.
@@ -165,7 +166,7 @@ A read-only web page that shows the hosted site in 3D, low-poly, with the game's
 Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or from TCP `127.0.0.1:27017`.
 
 | Command | Does |
-|---|---|
+| :--- | :--- |
 | `status` | Name, join ID, hosting state, players, autohost and stop state |
 | `players` | Index, connection, name (from dtclient), SteamID, address, state, ping, quality |
 | `kick <player> [reason]` | Sends the reason to the player's mod, then closes the connection |
@@ -185,7 +186,7 @@ Commands come from stdin, or on Linux from `deploy/linux/dtctl <command>`, or fr
 ## Status
 
 | Part | State |
-|---|---|
+| :--- | :--- |
 | Fake Steam layer: all 72 imports, user, lobby, stats, UGC, manual dispatch | Done. The game starts on it, reaches the main menu and exits cleanly. |
 | Data folder redirect (`serverdata\`) | Done and tested. |
 | Player cap patch (default 5 seats = 4 players + the server) | Done. The signature matched and the patch applied in build 27140130. Caps above 4 are experimental. |
