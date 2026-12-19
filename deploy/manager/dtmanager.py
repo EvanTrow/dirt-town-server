@@ -353,7 +353,40 @@ def windows_to_unix(p: str) -> str:
 
 
 def unix_to_windows(p: str) -> str:
+    if os.name == "nt":
+        return os.path.abspath(p)
     return "Z:" + os.path.abspath(p).replace("/", "\\")
+
+
+def site_display_name(site: str) -> str:
+    """Short human-readable name for a built-in site id or custom site .toml path."""
+    s = (site or "").strip()
+    if not s:
+        return ""
+    builtin = dict(BUILTIN_SITES).get(s)
+    if builtin:
+        return builtin
+    if os.name == "nt" and re.match(r"^[Zz]:[A-Za-z]:[\\/]", s):
+        s = s[2:]
+    if "/" in s or "\\" in s or s.lower().endswith(".toml"):
+        try:
+            local = windows_to_unix(s)
+            if os.path.isfile(local):
+                with open(local, "r", encoding="utf-8", errors="replace") as f:
+                    for _ in range(15):
+                        line = f.readline()
+                        if not line:
+                            break
+                        m = re.match(r'^\s*name\s*=\s*"([^"]+)"', line)
+                        if m:
+                            return m.group(1).strip()
+        except OSError:
+            pass
+        base = re.split(r"[\\/]", s)[-1]
+        if base.lower().endswith(".toml"):
+            base = base[:-5]
+        return base or s
+    return s
 
 
 def data_home(cfg: dict) -> str | None:
@@ -954,7 +987,8 @@ def find_user_sites(home: str) -> list[dict]:
                 continue
             for f in files:
                 if f.endswith(".toml") and f[:-5] == os.path.basename(root):
-                    sites.append({"id": unix_to_windows(os.path.join(root, f)), "label": f[:-5], "kind": kind})
+                    full = unix_to_windows(os.path.join(root, f))
+                    sites.append({"id": full, "label": site_display_name(full) or f[:-5], "kind": kind})
     return sites
 
 
@@ -1410,7 +1444,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "map_url": os.environ.get("DT_MAP_URL", "").strip(),
                     "config": {"name": cfg_get(cfg, "server.name"), "public_ip": cfg_get(cfg, "server.public_ip"),
                                "game_port": cfg_get(cfg, "server.game_port"), "site": cfg_get(cfg, "host.site"),
-                               "site_label": dict(BUILTIN_SITES).get(cfg_get(cfg, "host.site"), ""),
+                               "site_label": site_display_name(cfg_get(cfg, "host.site")),
                                "save": cfg_get(cfg, "host.save")}})
 
     def post_api_server(self, q):
@@ -1539,6 +1573,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def post_api_level(self, q):
         b = self._json_body()
         site = str(b.get("site", "")).strip()
+        if os.name == "nt" and re.match(r"^[Zz]:[A-Za-z]:[\\/]", site):
+            site = site[2:]
         save = str(b.get("save", "")).strip()
         if "\n" in site or "\n" in save or len(site) > 400 or len(save) > 400:
             raise HttpError(400, "bad site or save")
@@ -1559,7 +1595,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         write_atomic(CONFIG, ed.text(), keep_previous=True)
         log(f"[host] site = {site!r}, save = {save or 'latest'!r}")
         if restart:
-            SUP.with_server_stopped(f"switching to {site or 'the menu'}", lambda: None, True, seconds,
+            SUP.with_server_stopped(f"switching to {site_display_name(site) or 'the menu'}", lambda: None, True, seconds,
                                     str(b.get("reason") or "the server is changing site"))
         self._json({"ok": True})
 

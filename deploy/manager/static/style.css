@@ -89,7 +89,8 @@ a { color: var(--red); }
 /* status: a rubber stamp, like the operator's stamp on the start screen */
 .pill { font: 700 12.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; padding: 5px 9px 4px;
   background: var(--paper); color: var(--muted); border: 2px solid currentColor; box-shadow: inset 0 0 0 2px var(--paper),
-  inset 0 0 0 3px currentColor; transform: rotate(-2deg); white-space: nowrap; }
+  inset 0 0 0 3px currentColor; transform: rotate(-2deg); white-space: nowrap;
+  max-width: min(360px, 50vw); overflow: hidden; text-overflow: ellipsis; }
 .pill.ok { color: var(--ok); }
 .pill.warn { color: var(--warn); }
 .pill.bad { color: var(--bad); }
@@ -117,7 +118,7 @@ footer { color: var(--board-muted); font-size: 12px; text-align: center; padding
   box-shadow: 5px 6px 0 #0000004d; }
 /* notes: a yellow ticket, or a pink chit when something is wrong */
 .banner { margin: 12px auto 0; width: calc(100% - 40px); max-width: 1160px; padding: 10px 16px 12px; color: var(--ink); font-weight: 700;
-  background: linear-gradient(var(--ticket), var(--ticket-low)); box-shadow: 4px 5px 0 #0000004d; }
+  background: linear-gradient(var(--ticket), var(--ticket-low)); box-shadow: 4px 5px 0 #0000004d; overflow-wrap: anywhere; }
 .banner::after { content: ""; display: block; height: 2.5px; background: currentColor; margin-top: 6px; }
 .banner.bad { background: var(--chit); color: var(--bad); }
 .banner.ok { color: var(--ok); }

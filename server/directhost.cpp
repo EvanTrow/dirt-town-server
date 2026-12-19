@@ -83,6 +83,32 @@ bool IsPath(const std::string& s) {
            (s.size() > 5 && s.compare(s.size() - 5, 5, ".toml") == 0);
 }
 
+std::string SiteDisplayName(const std::string& resolvedPath, const std::string& raw) {
+    // Try reading `name = "..."` from the site's .toml so custom paths show cleanly in-game.
+    std::ifstream in(resolvedPath);
+    if (in) {
+        std::string line;
+        for (int i = 0; i < 15 && std::getline(in, line); ++i) {
+            auto pos = line.find("name");
+            if (pos == std::string::npos) continue;
+            bool onlySpace = true;
+            for (std::size_t j = 0; j < pos; ++j)
+                if (line[j] != ' ' && line[j] != '\t') { onlySpace = false; break; }
+            if (!onlySpace) continue;
+            auto eq = line.find('=', pos + 4);
+            if (eq == std::string::npos) continue;
+            auto q1 = line.find('"', eq + 1);
+            if (q1 == std::string::npos) continue;
+            auto q2 = line.find('"', q1 + 1);
+            if (q2 != std::string::npos && q2 > q1 + 1) return line.substr(q1 + 1, q2 - q1 - 1);
+        }
+    }
+    auto sep = raw.find_last_of("/\\");
+    std::string base = sep == std::string::npos ? raw : raw.substr(sep + 1);
+    if (base.size() > 5 && base.compare(base.size() - 5, 5, ".toml") == 0) base.resize(base.size() - 5);
+    return base.empty() ? raw : base;
+}
+
 // Called by the stub on the game's main thread, just before the window loop starts.
 void Prepare(GameString* site, std::uint16_t* session, std::uint64_t* stackArgs) {
     auto* fresh = reinterpret_cast<std::uint8_t*>(&stackArgs[0]);
@@ -96,8 +122,9 @@ void Prepare(GameString* site, std::uint16_t* session, std::uint64_t* stackArgs)
         DT_WARN("host: could not hand the save path to the game; it loads the latest save");
     *fresh = Cfg().hostSave == "new" ? 1 : 0;
     *session = 1;
-    QuerySetSite(Cfg().hostSite);
-    g_state = "hosting " + Cfg().hostSite + " from start-up (" +
+    std::string displaySite = SiteDisplayName(g_site, Cfg().hostSite);
+    QuerySetSite(displaySite);
+    g_state = "hosting " + displaySite + " from start-up (" +
               (Cfg().hostSave.empty() ? std::string("latest save") : Cfg().hostSave) + ")";
     DT_INFO("host: the game opens %s and hosts it; save: %s", g_site.c_str(),
             *fresh ? "a fresh start" : (g_savePath.empty() ? "the latest" : g_savePath.c_str()));
@@ -258,7 +285,7 @@ void DirectHostInstall() {
         return;
     }
     g_installed = true;
-    g_state = "waiting for the game's start-up to open " + c.hostSite;
+    g_state = "waiting for the game's start-up to open " + SiteDisplayName(g_site, c.hostSite);
     DT_INFO("host: hooked main's call into the window loop at %p; site %s", (void*)call, g_site.c_str());
 }
 
