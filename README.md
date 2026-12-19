@@ -6,9 +6,9 @@ An always-on Dirt Town server. No player has to host, so the session doesn't end
 
 The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and join from the server browser the mod draws in the game (**F7**), or by server ID. Links between players still use Steam.
 
-## What's new in the T26 Fork (`v0.5.0-t26.4`)
+## What's new in the T26 Fork (`v0.5.0-t26.5`)
 
-- **Current Steam Build Support:** Verified for Dirt Town `staging3` Build **`27489676`** (network version `216`), including all **41/41** `dtmap` memory offsets.
+- **Current Steam Build Support:** Verified for Dirt Town `staging3` Build **`27535554`** (`player_cap`, `hide_server`, `offscreen`, `frame_interval`, `peer_sale`, `kPumpSig`, and Vehicle Switcher `EnterMachine v2` for the new `{ptr, count}` machine array layout). *(Note: optional `crew` sale-split and `dtmap` `kStowHeadSig` are temporarily auto-disabled on Build `27535554` while being adapted to the new `{ptr, count}` layout.)*
 - **Webpanel (`dtmanager.py`) Upgrades:**
   - Bilingual **EN / DE** interface (English default) with synchronized language toggle on the 3D Map.
   - **User Management & Security:** `dtusers.json` with PBKDF2-SHA256 (260k iterations + salt), `admin` / `mod` roles, `HttpOnly` session cookies, IP rate-limiting, honeypot field, and **first-run local-only admin setup lock** (`127.0.0.1`).

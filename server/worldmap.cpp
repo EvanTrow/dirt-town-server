@@ -83,9 +83,9 @@ constexpr const char* kStowHeadSig = "48 8B A9 ?? ?? ?? ?? 48 8B 91 ?? ?? ?? ??"
 // play frame's call into it is the one that loads the session from a frame of 64 KB or more:
 //   mov rcx,[rsp+session]; mov rdx,<G>; call <pump>   (matches once in builds 27140130 and 27184849)
 // The call site's signature below is the fallback.
-constexpr const char* kPumpSig = "C5 78 11 9C 24 ?? ?? 00 00 48 89 CE 49 89 D6 80 B9 ?? ?? 00 00 00 74";
+constexpr const char* kPumpSig = "C5 78 11 9C 24 ?? ?? 00 00 48 89 ?? ?? 89 ?? 80 B9 ?? ?? 00 00 00 74";
 constexpr const char* kPumpCallSig =
-    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? 00 4C 89 E2 E8 ?? ?? ?? ?? E9";
+    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? 00 4C 89 ?? E8 ?? ?? ?? ?? E9";
 constexpr int kPumpCallOffset = 16;
 // The pump opens with mov rsi,rcx ... mov rdx,[rsi+players_begin] ... cmp rdx,[rsi+players_end]
 

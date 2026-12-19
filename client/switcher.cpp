@@ -29,12 +29,22 @@ using GetMachineFn = void* (*)(std::uintptr_t machinesVec, std::size_t idx);
 using FindDrivableFn = void* (*)(void* drivableList, void* machineObj);
 
 constexpr const char* kPumpSig =
-    "C5 78 11 9C 24 ?? ?? 00 00 48 89 CE 49 89 D6 80 B9 ?? ?? 00 00 00 74";
+    "C5 78 11 9C 24 ?? ?? 00 00 48 89 ?? ?? 89 ?? 80 B9 ?? ?? 00 00 00 74";
 constexpr const char* kPumpCallSig =
-    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? 00 4C 89 E2 E8 ?? ?? ?? ?? E9";
+    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? 00 4C 89 ?? E8 ?? ?? ?? ?? E9";
 constexpr int kPumpCallOffset = 16;
 
-constexpr const char* kEnterSig =
+// Build 27535554+: machines is { ptr, count } instead of { begin, end }.
+constexpr const char* kEnterSigV2 =
+    "41 56 57 56 53 48 83 EC 38 "
+    "48 8B 81 ?? ?? ?? ?? "
+    "4C 8B 81 ?? ?? ?? ?? "
+    "44 8B 0C 90 "
+    "48 89 CB 48 89 D6 "
+    "44 3B 89 ?? ?? ?? ??";
+
+// Build 27489676 and earlier: machines is { begin, end }.
+constexpr const char* kEnterSigV1 =
     "41 57 41 56 57 56 53 48 83 EC 30 "
     "48 8B 81 ?? ?? ?? ?? "
     "4C 8B 81 ?? ?? ?? ?? "
@@ -156,20 +166,22 @@ void ShowSwitchToast(const std::string& msg) {
     Toast(msg, 2.5);
 }
 
+bool g_machIsCount = false;
+
 void DoSwitch(std::uintptr_t g, int dir) {
-    if (!g || !g_enterMachine || !g_getMachine || !g_findDrivable1 || !g_findDrivable2) return;
+    if (!g || !g_enterMachine) return;
     std::uintptr_t machBeg = Rd<std::uintptr_t>(g + g_offMachBeg);
-    std::uintptr_t machEnd = Rd<std::uintptr_t>(g + g_offMachEnd);
-    if (!machBeg || machEnd <= machBeg) return;
-    std::size_t count = (machEnd - machBeg) / sizeof(void*);
+    std::uintptr_t machEndOrCnt = Rd<std::uintptr_t>(g + g_offMachEnd);
+    if (!machBeg) return;
+    std::size_t count = g_machIsCount
+        ? static_cast<std::size_t>(machEndOrCnt)
+        : (machEndOrCnt > machBeg ? (machEndOrCnt - machBeg) / sizeof(void*) : 0);
     if (count == 0 || count > 2048) return;
 
     std::uintptr_t ownerArr = Rd<std::uintptr_t>(g + g_offOwner);
     std::uintptr_t seatedArr = Rd<std::uintptr_t>(g + g_offSeated);
     std::uintptr_t metaArr = Rd<std::uintptr_t>(g + g_offMeta);
-    void* drivList1 = reinterpret_cast<void*>(Rd<std::uintptr_t>(g + g_offDrivList1));
-    void* drivList2 = reinterpret_cast<void*>(Rd<std::uintptr_t>(g + g_offDrivList2));
-    if (!ownerArr || !seatedArr || !metaArr || (!drivList1 && !drivList2)) return;
+    if (!ownerArr || !seatedArr || !metaArr) return;
 
     std::int32_t localSlot = Rd<std::int32_t>(g + g_offLocal);
     std::int32_t mode = Rd<std::int32_t>(g + g_offMode);
@@ -331,14 +343,14 @@ std::uint8_t* FindPumpCall(dt::aob::Region text, std::string* why) {
     return found;
 }
 
-bool RedirectCallWithR15(std::uint8_t* call, void* target, std::string* why) {
+bool RedirectCallWithGameReg(std::uint8_t* call, std::uint8_t movRcxModRm, void* target, std::string* why) {
     std::uint8_t* stub = dt::aob::AllocNear(call);
     if (!stub) {
         *why = "no free page near the game's code";
         return false;
     }
-    // mov rcx, r15 (4C 89 F9); mov rax, target (48 B8 <u64>); jmp rax (FF E0)
-    std::uint8_t code[15] = {0x4C, 0x89, 0xF9, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
+    // mov rcx, <r12|r14|r15> (4C 89 <E1|F1|F9>); mov rax, target (48 B8 <u64>); jmp rax (FF E0)
+    std::uint8_t code[15] = {0x4C, 0x89, movRcxModRm, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
     auto addr = reinterpret_cast<std::uint64_t>(target);
     std::memcpy(code + 5, &addr, 8);
     std::memcpy(stub, code, sizeof code);
@@ -372,45 +384,57 @@ void SwitcherInstall(const SwitcherConfig& cfg) {
         return;
     }
 
-    auto enterPat = dt::aob::ParsePattern(kEnterSig);
-    auto enterHits = dt::aob::FindAll(text, *enterPat, 2);
-    if (enterHits.size() != 1) {
-        DT_WARN("switcher: EnterMachine signature matched %zu time(s); off", enterHits.size());
-        return;
+    std::uint8_t* fn = nullptr;
+    auto enterPatV2 = dt::aob::ParsePattern(kEnterSigV2);
+    auto hitsV2 = dt::aob::FindAll(text, *enterPatV2, 2);
+    if (hitsV2.size() == 1) {
+        fn = hitsV2[0];
+        // Build 27535554+ layout (machines = {ptr, count}):
+        // +0x08: mov rax,[rcx+owner]; +0x0F: mov r8,[rcx+count]; +0x20: cmp [rcx+local],r9d
+        // +0x32: mov rax,[rcx+machBeg]; +0x49: mov rax,[rcx+seated]; +0x93: mov rax,[rcx+meta]
+        // +0x114: cmp [rbx+curMach],esi
+        if (fn[0x32] != 0x48 || fn[0x33] != 0x8B || fn[0x34] != 0x81 ||
+            fn[0x49] != 0x48 || fn[0x4A] != 0x8B || fn[0x4B] != 0x81 ||
+            fn[0x93] != 0x48 || fn[0x94] != 0x8B || fn[0x95] != 0x81 ||
+            fn[0x114] != 0x3B || fn[0x115] != 0xB3) {
+            DT_WARN("switcher: EnterMachine v2 layout changed; off");
+            return;
+        }
+        g_machIsCount = true;
+        g_offOwner = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x0B));
+        g_offMachEnd = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x12));
+        g_offLocal = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x23));
+        g_offMachBeg = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x35));
+        g_offSeated = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x4C));
+        g_offMeta = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x96));
+        g_offCurMach = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x116));
+        g_offMode = g_offCurMach + 4;
+        g_enterMachine = reinterpret_cast<EnterFn>(fn);
+    } else {
+        auto enterPatV1 = dt::aob::ParsePattern(kEnterSigV1);
+        auto hitsV1 = dt::aob::FindAll(text, *enterPatV1, 2);
+        if (hitsV1.size() != 1) {
+            DT_WARN("switcher: EnterMachine signature matched v2=%zu v1=%zu; off", hitsV2.size(), hitsV1.size());
+            return;
+        }
+        fn = hitsV1[0];
+        if (fn[0x54] != 0x48 || fn[0x55] != 0x8B || fn[0x56] != 0x81 ||
+            fn[0x9E] != 0x48 || fn[0x9F] != 0x8B || fn[0xA0] != 0x81 ||
+            fn[0x1A7] != 0x89 || fn[0x1A8] != 0xB3) {
+            DT_WARN("switcher: EnterMachine v1 layout changed; off");
+            return;
+        }
+        g_machIsCount = false;
+        g_offOwner = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 14));
+        g_offMachEnd = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 21));
+        g_offMachBeg = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 32));
+        g_offLocal = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 52));
+        g_offSeated = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x57));
+        g_offMeta = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0xA1));
+        g_offCurMach = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x1A9));
+        g_offMode = g_offCurMach + 4;
+        g_enterMachine = reinterpret_cast<EnterFn>(fn);
     }
-    std::uint8_t* fn = enterHits[0];
-
-    // Sanity-check the fixed instruction opcodes inside EnterMachine before reading offsets.
-    if (fn[0x54] != 0x48 || fn[0x55] != 0x8B || fn[0x56] != 0x81 ||
-        fn[0x9E] != 0x48 || fn[0x9F] != 0x8B || fn[0xA0] != 0x81 ||
-        fn[0x101] != 0xE8 ||
-        fn[0x106] != 0x48 || fn[0x107] != 0x8B || fn[0x108] != 0x8B ||
-        fn[0x113] != 0xE8 ||
-        fn[0x1A7] != 0x89 || fn[0x1A8] != 0xB3 ||
-        fn[0x1F8] != 0x48 || fn[0x1F9] != 0x8B || fn[0x1FA] != 0x8B ||
-        fn[0x202] != 0xE8) {
-        DT_WARN("switcher: EnterMachine layout changed in this game build; off");
-        return;
-    }
-
-    g_offOwner = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 14));
-    g_offMachEnd = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 21));
-    g_offMachBeg = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 32));
-    g_offLocal = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 52));
-    g_offSeated = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x57));
-    g_offMeta = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0xA1));
-    g_offDrivList1 = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x109));
-    g_offDrivList2 = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x1FB));
-    g_offCurMach = Rd<std::uint32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x1A9));
-    g_offMode = g_offCurMach + 4;
-
-    std::int32_t getMachRel = Rd<std::int32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x102));
-    std::int32_t findDriv1Rel = Rd<std::int32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x114));
-    std::int32_t findDriv2Rel = Rd<std::int32_t>(reinterpret_cast<std::uintptr_t>(fn + 0x203));
-    g_getMachine = reinterpret_cast<GetMachineFn>(fn + 0x106 + getMachRel);
-    g_findDrivable1 = reinterpret_cast<FindDrivableFn>(fn + 0x118 + findDriv1Rel);
-    g_findDrivable2 = reinterpret_cast<FindDrivableFn>(fn + 0x207 + findDriv2Rel);
-    g_enterMachine = reinterpret_cast<EnterFn>(fn);
 
     std::string why;
     std::uint8_t* call = FindPumpCall(text, &why);
@@ -425,8 +449,15 @@ void SwitcherInstall(const SwitcherConfig& cfg) {
         }
     }
 
-    // Follow `jmp <playLoop>` immediately after the host-pump call to find the unconditional
-    // play-frame SDL_GetTicksNS call (loopPt - 0x58), which runs every frame in SP & MP with r15 = Game*.
+    // Determine which register holds Game* from `mov rdx, <reg>` (4C 89 xx) right before `call pump`.
+    std::uint8_t movRcxModRm = 0xF9;  // default r15 -> rcx
+    if (call[-3] == 0x4C && call[-2] == 0x89) {
+        if (call[-1] == 0xF2) movRcxModRm = 0xF1;       // r14 -> rcx
+        else if (call[-1] == 0xFA) movRcxModRm = 0xF9;  // r15 -> rcx
+        else if (call[-1] == 0xE2) movRcxModRm = 0xE1;  // r12 -> rcx
+        else if (call[-1] == 0xEA) movRcxModRm = 0xE9;  // r13 -> rcx
+    }
+
     if (call[5] != 0xE9) {
         DT_WARN("switcher: expected jmp after pump call; off");
         return;
@@ -435,9 +466,18 @@ void SwitcherInstall(const SwitcherConfig& cfg) {
     std::memcpy(&jmpRel, call + 6, 4);
     std::uint8_t* loopPt = call + 10 + jmpRel;
 
-    std::uint8_t* ticksCall = loopPt - 0x58;
-    if (ticksCall[0] != 0xE8) {
-        DT_WARN("switcher: play-frame tick call changed (0x%02x); off", ticksCall[0]);
+    // Locate the unconditional play-frame SDL_GetTicksNS call (`E8 .. 48 89 C3 80 BC 24` or loopPt - 0x58).
+    std::uint8_t* ticksCall = nullptr;
+    for (int back = 0x18; back <= 0x68; ++back) {
+        std::uint8_t* p = loopPt - back;
+        if (p[0] == 0xE8 && p[5] == 0x48 && p[6] == 0x89 && p[7] == 0xC3 && p[8] == 0x80 && p[9] == 0xBC) {
+            ticksCall = p;
+            break;
+        }
+    }
+    if (!ticksCall && (loopPt - 0x58)[0] == 0xE8) ticksCall = loopPt - 0x58;
+    if (!ticksCall) {
+        DT_WARN("switcher: play-frame tick call not found near loopPt; off");
         return;
     }
 
@@ -445,7 +485,7 @@ void SwitcherInstall(const SwitcherConfig& cfg) {
     std::memcpy(&ticksRel, ticksCall + 1, 4);
     g_origTicks = reinterpret_cast<TicksFn>(ticksCall + 5 + ticksRel);
 
-    if (!RedirectCallWithR15(ticksCall, reinterpret_cast<void*>(&FrameHook), &why)) {
+    if (!RedirectCallWithGameReg(ticksCall, movRcxModRm, reinterpret_cast<void*>(&FrameHook), &why)) {
         DT_WARN("switcher: could not hook play frame (%s); off", why.c_str());
         return;
     }
