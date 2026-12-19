@@ -2023,6 +2023,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     os.makedirs(os.path.join(home, "mods"), exist_ok=True)
                     if os.path.isdir(target):
                         shutil.rmtree(target)
+                    stale_disabled = os.path.join(home, "mods_disabled", folder)
+                    if os.path.isdir(stale_disabled):
+                        shutil.rmtree(stale_disabled)
                     shutil.move(stage, target)
                     log(f"mod uploaded: {folder} ({raw_name})")
                 finally:
