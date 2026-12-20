@@ -6,11 +6,123 @@ import { OrbitControls } from "./vendor/three/OrbitControls.js";
 import { ConvexGeometry } from "./vendor/three/ConvexGeometry.js";
 import { CSS2DRenderer, CSS2DObject } from "./vendor/three/CSS2DRenderer.js";
 
-const POLL_MS = 2000; // machines and players; the ground, trees and rocks are asked for as often (304 when unchanged)
-const MAX_TERRAIN_VERTS = 260000;
+let pollMs = 10000;
+let pollTimer = null, siteTimer = null;
+const MAX_TERRAIN_VERTS = 1100000;
 
 const $ = (id) => document.getElementById(id);
 const view = $("view");
+
+// ---- i18n (DE / EN) -------------------------------------------------------------------------
+const I18N = {
+  en: {
+    lang_label: "Language",
+    poll_aria: "Refresh interval",
+    poll_pause: "Pause",
+    doc_title: "Dirt Town site map",
+    title: "Site map",
+    loading: "loading",
+    top_down: "Top-down",
+    top_down_title: "Look straight down (T)",
+    whole_site: "Whole site",
+    whole_site_title: "Back to the whole site (R)",
+    list: "List",
+    list_aria: "Players and machines",
+    players: "Players",
+    machines: "Machines",
+    none: "none",
+    hint: "Drag to turn, right-drag to move, scroll to zoom. Click a name to go to it.",
+    no_map_banner: "The server has not written the map yet. It appears once the site is hosted.",
+    ground_err: "Ground: {msg}",
+    server_err: "The map server does not answer: {msg}",
+    offline: "offline",
+    off: "off",
+    off_banner: "The site map is turned off on this server.",
+    no_map_yet: "no map yet",
+    live: "live",
+    age_old: "{age} old",
+    stale_banner: "The server is not sending the map: this is the site as it stood {age} ago.",
+    player_n: "Player {n}",
+    on_foot: "on foot",
+    models_err: "The game's models are not available ({msg}); shapes stand in for them.",
+    days: "{n} days",
+    hours: "{n} h",
+    mins: "{n} min",
+    secs: "{n} s",
+  },
+  de: {
+    lang_label: "Sprache",
+    poll_aria: "Aktualisierungsintervall",
+    poll_pause: "Pause",
+    doc_title: "Dirt Town 3D-Karte",
+    title: "3D-Karte",
+    loading: "lädt",
+    top_down: "Draufsicht",
+    top_down_title: "Senkrecht von oben (T)",
+    whole_site: "Ganze Karte",
+    whole_site_title: "Zurück zur Gesamtansicht (R)",
+    list: "Liste",
+    list_aria: "Spieler und Maschinen",
+    players: "Spieler",
+    machines: "Maschinen",
+    none: "keine",
+    hint: "Links ziehen = drehen, rechts ziehen = verschieben, Scrollen = zoomen. Klick auf einen Namen fliegt hin.",
+    no_map_banner: "Der Server hat die Karte noch nicht geschrieben. Sie erscheint, sobald die Karte gehostet wird.",
+    ground_err: "Boden: {msg}",
+    server_err: "Der Karten-Server antwortet nicht: {msg}",
+    offline: "offline",
+    off: "aus",
+    off_banner: "Die 3D-Karte ist auf diesem Server deaktiviert.",
+    no_map_yet: "noch keine Karte",
+    live: "live",
+    age_old: "{age} alt",
+    stale_banner: "Der Server sendet keine Updates: Stand von vor {age}.",
+    player_n: "Spieler {n}",
+    on_foot: "zu Fuß",
+    models_err: "Spielmodelle nicht verfügbar ({msg}); einfache Formen werden angezeigt.",
+    days: "{n} Tage",
+    hours: "{n} Std",
+    mins: "{n} Min",
+    secs: "{n} s",
+  },
+};
+
+let lang = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get("lang");
+    if (q === "de" || q === "en") return q;
+    const saved = localStorage.getItem("dt_lang");
+    if (saved === "de" || saved === "en") return saved;
+  } catch { /* ignore */ }
+  return "en";
+})();
+
+function tr(key, vars = null) {
+  const dict = I18N[lang] || I18N.en;
+  let s = dict[key] !== undefined ? dict[key] : I18N.en[key];
+  if (typeof s !== "string") return key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
+  return s;
+}
+
+function applyLang(next, rerender = true) {
+  lang = next === "de" ? "de" : "en";
+  try { localStorage.setItem("dt_lang", lang); } catch { /* ignore */ }
+  document.documentElement.lang = lang;
+  document.title = tr("doc_title");
+  for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
+    btn.setAttribute("aria-pressed", btn.dataset.lang === lang ? "true" : "false");
+  }
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = tr(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = tr(el.dataset.i18nTitle);
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", tr(el.dataset.i18nAria));
+  if (rerender) {
+    if (snapshot) applySnapshot(snapshot);
+    else if (lastBannerKey) showBanner(tr(lastBannerKey, lastBannerVars), lastBannerCls);
+  }
+}
+
+let lastBannerKey = null, lastBannerVars = null, lastBannerCls = "";
 
 // ---- scene ----------------------------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -219,7 +331,10 @@ async function refreshGround(first) {
     buildGround(parseGround(await r.arrayBuffer()));
     if (first) frameSite();
   } catch (e) {
-    if (first) showBanner(e.status === 404 ? "The server has not written the map yet. It appears once the site is hosted." : `Ground: ${e.message}`, "warn");
+    if (first) {
+      if (e.status === 404) { lastBannerKey = "no_map_banner"; lastBannerVars = null; lastBannerCls = "warn"; showBanner(tr("no_map_banner"), "warn"); }
+      else { lastBannerKey = "ground_err"; lastBannerVars = { msg: e.message }; lastBannerCls = "warn"; showBanner(tr("ground_err", lastBannerVars), "warn"); }
+    }
   }
 }
 
@@ -490,8 +605,9 @@ async function poll() {
     const r = await get("/api/snapshot");
     snapshot = await r.json();
   } catch (e) {
-    showBanner(`The map server does not answer: ${e.message}`, "bad");
-    setPill("offline", "bad");
+    lastBannerKey = "server_err"; lastBannerVars = { msg: e.message }; lastBannerCls = "bad";
+    showBanner(tr("server_err", lastBannerVars), "bad");
+    setPill(tr("offline"), "bad");
     return;
   }
   if (serial !== pollSerial) return;
@@ -503,19 +619,22 @@ async function poll() {
 // Turned off on the server's Settings tab: the page shows nothing of the site.
 function showOff() {
   document.body.classList.add("off");
-  $("title").textContent = "Site map";
-  setPill("off", "bad");
-  showBanner("The site map is turned off on this server.", "");
+  $("title").textContent = tr("title");
+  setPill(tr("off"), "bad");
+  lastBannerKey = "off_banner"; lastBannerVars = null; lastBannerCls = "";
+  showBanner(tr("off_banner"), "");
 }
 
 function applySnapshot(s) {
   const age = s.age_s;
   if (s.site_name || s.site) $("title").textContent = s.site_name || s.site;
-  if (age == null) { setPill("no map yet", "warn"); }
-  else if (age < 15 && s.hosting !== false) { setPill("live", "ok"); hideBanner(); }
+  else $("title").textContent = tr("title");
+  if (age == null) { setPill(tr("no_map_yet"), "warn"); }
+  else if (age < 15 && s.hosting !== false) { setPill(tr("live"), "ok"); lastBannerKey = null; hideBanner(); }
   else {
-    setPill(`${fmtAge(age)} old`, "warn");
-    showBanner(`The server is not sending the map: this is the site as it stood ${fmtAge(age)} ago.`, "warn");
+    setPill(tr("age_old", { age: fmtAge(age) }), "warn");
+    lastBannerKey = "stale_banner"; lastBannerVars = { age: fmtAge(age) }; lastBannerCls = "warn";
+    showBanner(tr("stale_banner", lastBannerVars), "warn");
   }
   const seen = new Set();
   const driving = new Map();
@@ -533,7 +652,7 @@ function applySnapshot(s) {
     const key = `p${p.slot}`;
     seen.add(key);
     const a = actor(key, "figure", [0.6, 1.8, 0.4], p.name || `Player ${p.slot}`, "player");
-    if (a.label) a.label.element.textContent = p.name || `Player ${p.slot}`;
+    if (a.label) a.label.element.textContent = p.name || tr("player_n", { n: p.slot });
     setTarget(a, p.p, yawQuat(p.yaw || 0));
     a.name = p.name || `Player ${p.slot}`; a.machine = false;
   }
@@ -562,11 +681,11 @@ function renderList(s) {
   const players = $("players"), machines = $("machines");
   const pl = (s.players || []);
   players.replaceChildren(...(pl.length ? pl.map((p) => listItem(p.name || `Player ${p.slot}`,
-    p.in != null ? prettyKind(((s.machines || []).find((m) => m.id === p.in) || {}).kind) : "on foot",
-    p.in != null ? `m${p.in}` : `p${p.slot}`)) : [muted("none")]));
+    p.in != null ? prettyKind(((s.machines || []).find((m) => m.id === p.in) || {}).kind) : tr("on_foot"),
+    p.in != null ? `m${p.in}` : `p${p.slot}`)) : [muted(tr("none"))]));
   const ms = (s.machines || []).filter((m) => !m.kind.startsWith("walker"));
   machines.replaceChildren(...(ms.length ? ms.map((m) => listItem(prettyKind(m.kind),
-    m.by || "", `m${m.id}`)) : [muted("none")]));
+    m.by || "", `m${m.id}`)) : [muted(tr("none"))]));
 }
 function listItem(text, sub, key) {
   const li = document.createElement("li");
@@ -647,10 +766,10 @@ function setPill(text, cls) { const p = $("pill"); p.textContent = text; p.class
 function showBanner(text, cls) { const b = $("banner"); b.textContent = text; b.className = `banner ${cls || ""}`; }
 function hideBanner() { $("banner").className = "banner hidden"; }
 function fmtAge(s) {
-  if (s < 90) return `${Math.round(s)} s`;
-  if (s < 5400) return `${Math.round(s / 60)} min`;
-  if (s < 172800) return `${Math.round(s / 3600)} h`;
-  return `${Math.round(s / 86400)} days`;
+  if (s < 90) return tr("secs", { n: Math.round(s) });
+  if (s < 5400) return tr("mins", { n: Math.round(s / 60) });
+  if (s < 172800) return tr("hours", { n: Math.round(s / 3600) });
+  return tr("days", { n: Math.round(s / 86400) });
 }
 
 // ---- loop --------------------------------------------------------------------------------------
@@ -676,21 +795,47 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+function setPollRate(ms) {
+  pollMs = [0, 5000, 10000, 30000].includes(ms) ? ms : 10000;
+  try { localStorage.setItem("dt_map_poll", String(pollMs)); } catch { /* ignore */ }
+  const sel = $("poll-rate");
+  if (sel) sel.value = String(pollMs);
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (siteTimer) { clearInterval(siteTimer); siteTimer = null; }
+  if (pollMs > 0) {
+    pollTimer = setInterval(poll, pollMs);
+    siteTimer = setInterval(refreshSite, Math.max(pollMs, 10000));
+  }
+}
+
 async function start() {
+  for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
+    btn.addEventListener("click", () => applyLang(btn.dataset.lang));
+  }
+  try {
+    const savedPoll = parseInt(localStorage.getItem("dt_map_poll") || "10000", 10);
+    if ([0, 5000, 10000, 30000].includes(savedPoll)) pollMs = savedPoll;
+  } catch { /* ignore */ }
+  const sel = $("poll-rate");
+  if (sel) {
+    sel.value = String(pollMs);
+    sel.addEventListener("change", () => setPollRate(parseInt(sel.value, 10)));
+  }
+  applyLang(lang, false);
   resize();
   await poll();
-  if (snapshot && snapshot.off) { setInterval(poll, POLL_MS); return; }
+  if (snapshot && snapshot.off) { setPollRate(pollMs); return; }
   try {
     const r = await get("/api/models");
     modelIndex = await r.json();
   } catch (e) {
-    showBanner(`The game's models are not available (${e.message}); shapes stand in for them.`, "warn");
+    lastBannerKey = "models_err"; lastBannerVars = { msg: e.message }; lastBannerCls = "warn";
+    showBanner(tr("models_err", lastBannerVars), "warn");
   }
   await refreshGround(true);
   await refreshObjects();
   await poll();
-  setInterval(poll, POLL_MS);
-  setInterval(refreshSite, POLL_MS);
+  setPollRate(pollMs);
   requestAnimationFrame(frame);
 }
 start();
