@@ -224,3 +224,7 @@ Run the server from a copy you own, and never distribute the game's files. The s
 
 - **Upstream project:** [EvanTrow/dirt-town-server](https://github.com/EvanTrow/dirt-town-server)
 - **T26 Fork & Windows/Webpanel/Map/Netcode extensions:** [Thodde26](https://github.com/Thodde26) (developed with **Google Gemini / Antigravity**)
+
+## License
+
+This project's own code is licensed under the GNU General Public License, version 3 ([LICENSE](LICENSE)). The bundled fonts ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)), three.js ([its license](deploy/manager/static/map/vendor/three/LICENSE)) and GameNetworkingSockets (BSD-3-Clause) keep their own licenses. The license does not cover Dirt Town or its files.
