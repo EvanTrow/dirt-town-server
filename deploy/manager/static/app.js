@@ -350,6 +350,88 @@ async function applySite() {
 let settings = null;
 const changed = new Map(); // id -> value
 const gameChanged = new Map();
+let activeSettingsGroup = localStorage.getItem("dt_settings_tab") || "server";
+let autoSaveTimer = null;
+let autoSaveToastTimer = null;
+
+const SETTINGS_GROUPS = [
+  { id: "server",      label: "Server",           secs: ["server", "host", "steam"] },
+  { id: "perf",        label: "Render & Network", secs: ["render", "net"] },
+  { id: "autorestart", label: "Auto-Restart",     secs: ["autorestart"] },
+  { id: "map",         label: "Map & Advanced",   secs: ["map", "autohost", "autosave"] },
+  { id: "game",        label: "Game",             secs: [] },
+];
+
+function isAutoSaveOn() {
+  return localStorage.getItem("dt_settings_autosave") === "1";
+}
+
+function setAutoSaveState(msg, autoHideMs = 0) {
+  const el = $("autosave-toast");
+  if (!el) return;
+  clearTimeout(autoSaveToastTimer);
+  if (!msg) {
+    el.classList.remove("show");
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle("err", msg.includes("Error"));
+  el.classList.add("show");
+  if (autoHideMs > 0) {
+    autoSaveToastTimer = setTimeout(() => el.classList.remove("show"), autoHideMs);
+  }
+}
+
+function applySettingsSubtab(groupId) {
+  activeSettingsGroup = groupId;
+  localStorage.setItem("dt_settings_tab", groupId);
+  const g = SETTINGS_GROUPS.find((x) => x.id === groupId) || SETTINGS_GROUPS[0];
+  document.querySelectorAll("#settings-subtabs .subtab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === g.id);
+    b.setAttribute("aria-selected", b.dataset.group === g.id ? "true" : "false");
+  });
+  document.querySelectorAll("#settings-form .card").forEach((c) => {
+    c.classList.toggle("hidden", !g.secs.includes(c.dataset.section));
+  });
+  const gameCard = $("settings-card-game");
+  if (gameCard) gameCard.classList.toggle("hidden", g.id !== "game");
+}
+
+function renderSettingsSubtabs() {
+  const bar = $("settings-subtabs");
+  if (!bar) return;
+  bar.replaceChildren(...SETTINGS_GROUPS.map((g) => {
+    const dirty = g.id === "game"
+      ? gameChanged.size > 0
+      : g.secs.some((s) => [...changed.keys()].some((k) => k.startsWith(s + ".")));
+    return h("button", {
+      type: "button",
+      class: "subtab" + (g.id === activeSettingsGroup ? " active" : "") + (dirty ? " dirty" : ""),
+      role: "tab",
+      "data-group": g.id,
+      onclick: () => applySettingsSubtab(g.id),
+    }, g.label, dirty ? h("span", { class: "dot" }, " ●") : "");
+  }));
+  const as = $("settings-autosave");
+  if (as) {
+    as.checked = isAutoSaveOn();
+    as.onchange = () => {
+      localStorage.setItem("dt_settings_autosave", as.checked ? "1" : "0");
+      setAutoSaveState("");
+      if (as.checked && (changed.size || gameChanged.size)) scheduleAutoSave();
+      updateSavebar();
+    };
+  }
+}
+
+function scheduleAutoSave() {
+  if (!isAutoSaveOn()) return;
+  clearTimeout(autoSaveTimer);
+  setAutoSaveState("Saving...");
+  autoSaveTimer = setTimeout(() => {
+    if (changed.size || gameChanged.size) saveSettings(true);
+  }, 1200);
+}
 
 function fieldInput(kind, value, onchange, opts = {}) {
   if (kind === "bool") {
@@ -396,7 +478,7 @@ async function loadSettings() {
       wrap.append(input, k.help ? h("div", { class: "help" }, k.help) : "");
       return [label, wrap];
     });
-    return h("div", { class: "card" }, h("h2", {}, title), h("div", { class: "fields" }, rows));
+    return h("div", { class: "card", "data-section": sec }, h("h2", {}, title), h("div", { class: "fields" }, rows));
   });
   $("settings-form").replaceChildren(...cards);
 
@@ -421,15 +503,20 @@ async function loadSettings() {
     player.length ? h("details", {}, h("summary", {}, "Player-side settings (no effect on a server)"),
       h("div", { class: "fields" }, player.flatMap(gameRow))) : "");
   updateSavebar();
+  renderSettingsSubtabs();
+  applySettingsSubtab(activeSettingsGroup);
 }
 
 function updateSavebar() {
   const n = changed.size + gameChanged.size;
-  $("savebar").classList.toggle("hidden", n === 0);
+  $("savebar").classList.toggle("hidden", n === 0 || isAutoSaveOn());
   $("savebar-text").textContent = `${n} unsaved change${n === 1 ? "" : "s"}`;
+  renderSettingsSubtabs();
+  if (n > 0 && isAutoSaveOn()) scheduleAutoSave();
 }
 
-async function saveSettings() {
+async function saveSettings(isAuto = false) {
+  clearTimeout(autoSaveTimer);
   try {
     const parts = [];
     let restartNeeded = false;
@@ -437,17 +524,36 @@ async function saveSettings() {
       const r = await api("/api/settings", { body: { values: Object.fromEntries(changed) } });
       if (r.live.length) parts.push(`Applied now: ${r.live.map((x) => `${x.id} (${x.reply})`).join("; ")}.`);
       if (r.restart.length) { parts.push(`On restart: ${r.restart.join(", ")}.`); restartNeeded = true; }
+      if (isAuto && settings) {
+        for (const [k, v] of changed.entries()) settings.values[k] = v;
+        changed.clear();
+      }
     }
     if (gameChanged.size) {
       const r = await api("/api/game-settings", { body: { values: Object.fromEntries(gameChanged) } });
       parts.push(`Game settings saved${r.restart ? " for the next start" : ""}.`);
       restartNeeded ||= r.restart;
+      if (isAuto && settings && settings.game) {
+        for (const s of settings.game.values) {
+          if (gameChanged.has(s.key)) s.value = gameChanged.get(s.key);
+        }
+        gameChanged.clear();
+      }
+    }
+    if (isAuto) {
+      updateSavebar();
+      setAutoSaveState(restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓", 4000);
+      refresh();
+      return;
     }
     const btn = restartNeeded && isUp() ? h("button", { class: "small", onclick: () => serverAction("restart") }, "Restart now") : null;
     banner(`Saved. ${parts.join(" ")}`, "ok", btn);
     loadSettings();
     refresh();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    if (isAuto) setAutoSaveState("Error!", 4000);
+    fail(e);
+  }
 }
 
 // ---- saves --------------------------------------------------------------------------------------

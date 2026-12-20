@@ -34,6 +34,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--board); color: var(--ink); }
+html { scrollbar-gutter: stable; }
 body { font: 15px/1.45 var(--sans); }
 h1 { font-size: 20px; margin: 0; font-weight: 700; }
 h2 { font-size: 22px; margin: 0 0 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em;
@@ -83,7 +84,50 @@ nav a { padding: 9px 14px 7px; color: var(--board-muted); text-decoration: none;
 nav a:hover { color: var(--board-ink); }
 nav a.active { color: var(--board-ink); border-bottom-color: #f2c21b; }
 
-main { padding: 18px 20px 100px; max-width: 1200px; margin: 0 auto; }
+main {
+  position: relative;
+  max-width: 1200px;
+  margin: 26px auto 60px;
+  padding: 38px 22px 32px;
+  background: linear-gradient(180deg, #644b35 0%, #4d3927 100%);
+  border: 3px solid #241a12;
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+/* metallic clipboard clamp plate (with two rivets) */
+main::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 176px;
+  height: 24px;
+  background:
+    radial-gradient(circle at 18px 50%, #3a3835 0 3px, #b8b6b0 3.5px 4.5px, transparent 5px),
+    radial-gradient(circle at calc(100% - 18px) 50%, #3a3835 0 3px, #b8b6b0 3.5px 4.5px, transparent 5px),
+    linear-gradient(180deg, #a6a49e 0%, #7d7b75 55%, #65635e 100%);
+  border: 2.5px solid #241a12;
+  border-radius: 6px;
+  box-shadow: 0 4px 7px rgba(0, 0, 0, .45), inset 0 2px 0 rgba(255, 255, 255, .3);
+  z-index: 5;
+}
+/* raised metal wire bail / hanger loop on top of the clamp */
+main::after {
+  content: "";
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 78px;
+  height: 22px;
+  background: transparent;
+  border: 5px solid #9e9c96;
+  border-bottom: none;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -1px 0 #241a12, inset 0 2px 0 rgba(255, 255, 255, .35), 0 2px 4px rgba(0, 0, 0, .4);
+  z-index: 4;
+}
 .tab { display: none; }
 .tab.active { display: block; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
@@ -211,6 +255,85 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
   overflow-wrap: anywhere; color: var(--ink); }
 .term.tall { height: calc(100vh - 260px); min-height: 300px; margin-top: 12px; }
 .term .cmd { color: var(--red); }
+
+/* clipboard register sub-tabs for settings */
+.clipboard-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 0;
+  padding: 0 4px;
+}
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; }
+.subtab {
+  background: var(--shade);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  padding: 7px 13px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: .92;
+}
+.subtab:hover { background: var(--paper); opacity: 1; }
+.subtab.active {
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 1;
+  padding-bottom: 9px;
+  margin-bottom: -2px;
+  position: relative;
+  z-index: 2;
+}
+.subtab .dot { color: var(--red); font-size: 11px; }
+#tab-settings .card {
+  margin: 0 0 14px;
+  border-top: 2px solid var(--ink);
+  position: relative;
+  z-index: 1;
+}
+#tab-settings .card:last-of-type { margin-bottom: 0; }
+.autosave-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--ticket);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  padding: 4px 10px;
+  margin-bottom: 6px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, .25);
+  cursor: pointer;
+}
+.autosave-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 160;
+  background: linear-gradient(180deg, var(--ticket), var(--ticket-low));
+  color: var(--ok);
+  border: 2.5px solid var(--ink);
+  border-left: 6px solid var(--ok);
+  border-radius: 6px;
+  padding: 10px 16px;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 4px 5px 0 rgba(0, 0, 0, .4);
+  transform: translateX(calc(100% + 40px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), opacity .22s ease;
+}
+.autosave-toast.show { transform: translateX(0); opacity: 1; }
+.autosave-toast.err { color: var(--red); border-left-color: var(--red); background: var(--chit); }
 
 @media (max-width: 700px) {
   .fields { grid-template-columns: 1fr; gap: 4px; }

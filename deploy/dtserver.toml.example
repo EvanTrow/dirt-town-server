@@ -90,3 +90,11 @@ enabled = true
 interval_s = 2            # machines and players
 ground_interval_s = 2     # ground, trees and rocks; read a few rows a frame, written only when changed
 ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 400,000 points
+
+[autorestart]
+# Optional scheduled restarts handled by dtmanager.py (24h local time, comma-separated).
+enabled = false
+time = "04:00"
+warn_schedule = "15, 5, 1"
+warn_message = "Scheduled server restart in {min} min"
+restart_reason = "Scheduled server restart"
