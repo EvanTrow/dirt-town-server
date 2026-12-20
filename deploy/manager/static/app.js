@@ -973,6 +973,80 @@ async function applySite() {
 let settings = null;
 const changed = new Map(); // id -> value
 const gameChanged = new Map();
+let activeSettingsGroup = localStorage.getItem("dt_settings_tab") || "server";
+let autoSaveTimer = null;
+
+const SETTINGS_GROUPS = [
+  { id: "server",      en: "Server",           de: "Server",           secs: ["server", "host", "steam"] },
+  { id: "perf",        en: "Render & Network", de: "Render & Netz",    secs: ["render", "net"] },
+  { id: "messages",    en: "Auto-Messages",    de: "Auto-Nachrichten", secs: ["messages"] },
+  { id: "autorestart", en: "Auto-Restart",     de: "Auto-Neustart",    secs: ["autorestart"] },
+  { id: "map",         en: "Map & Advanced",   de: "Karte & Extras",   secs: ["map", "asphalt", "autohost", "autosave"] },
+  { id: "game",        en: "Game",             de: "Spiel",            secs: [] },
+  { id: "helper",      en: "Discord & Backup", de: "Discord & Backup", secs: [] },
+];
+
+function isAutoSaveOn() {
+  return localStorage.getItem("dt_settings_autosave") === "1";
+}
+
+function setAutoSaveState(msg) {
+  const el = $("settings-autosave-state");
+  if (el) el.textContent = msg;
+}
+
+function applySettingsSubtab(groupId) {
+  activeSettingsGroup = groupId;
+  localStorage.setItem("dt_settings_tab", groupId);
+  const g = SETTINGS_GROUPS.find((x) => x.id === groupId) || SETTINGS_GROUPS[0];
+  document.querySelectorAll("#settings-subtabs .subtab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === g.id);
+    b.setAttribute("aria-selected", b.dataset.group === g.id ? "true" : "false");
+  });
+  document.querySelectorAll("#settings-form .card").forEach((c) => {
+    c.classList.toggle("hidden", !g.secs.includes(c.dataset.section));
+  });
+  const gameCard = $("settings-card-game");
+  if (gameCard) gameCard.classList.toggle("hidden", g.id !== "game");
+  const helperCard = $("settings-card-helper");
+  if (helperCard) helperCard.classList.toggle("hidden", g.id !== "helper");
+}
+
+function renderSettingsSubtabs() {
+  const bar = $("settings-subtabs");
+  if (!bar) return;
+  bar.replaceChildren(...SETTINGS_GROUPS.map((g) => {
+    const dirty = g.id === "game"
+      ? gameChanged.size > 0
+      : g.secs.some((s) => [...changed.keys()].some((k) => k.startsWith(s + ".")));
+    return h("button", {
+      type: "button",
+      class: "subtab" + (g.id === activeSettingsGroup ? " active" : "") + (dirty ? " dirty" : ""),
+      role: "tab",
+      "data-group": g.id,
+      onclick: () => applySettingsSubtab(g.id),
+    }, lang === "de" ? g.de : g.en, dirty ? h("span", { class: "dot" }, " ●") : "");
+  }));
+  const as = $("settings-autosave");
+  if (as) {
+    as.checked = isAutoSaveOn();
+    as.onchange = () => {
+      localStorage.setItem("dt_settings_autosave", as.checked ? "1" : "0");
+      setAutoSaveState("");
+      if (as.checked && (changed.size || gameChanged.size)) scheduleAutoSave();
+      updateSavebar();
+    };
+  }
+}
+
+function scheduleAutoSave() {
+  if (!isAutoSaveOn()) return;
+  clearTimeout(autoSaveTimer);
+  setAutoSaveState(lang === "de" ? "Speichert..." : "Saving...");
+  autoSaveTimer = setTimeout(() => {
+    if (changed.size || gameChanged.size) saveSettings(true);
+  }, 1200);
+}
 
 function parseMsgEntry(raw) {
   const m = String(raw || "").match(/^(\d{1,4})\|\s*(.*)$/);
@@ -1075,7 +1149,7 @@ async function loadSettings() {
       wrap.append(input, k.help ? h("div", { class: "help" }, k.help) : "");
       return [label, wrap];
     });
-    return h("div", { class: "card" }, h("h2", {}, sectionTitle(sec, title)), h("div", { class: "fields" }, rows));
+    return h("div", { class: "card", "data-section": sec }, h("h2", {}, sectionTitle(sec, title)), h("div", { class: "fields" }, rows));
   });
   $("settings-form").replaceChildren(...cards);
 
@@ -1100,6 +1174,8 @@ async function loadSettings() {
     player.length ? h("details", {}, h("summary", {}, tr("player_side_sum")),
       h("div", { class: "fields" }, player.flatMap(gameRow))) : "");
   updateSavebar();
+  renderSettingsSubtabs();
+  applySettingsSubtab(activeSettingsGroup);
   loadHelperSettings();
 }
 
@@ -1137,11 +1213,14 @@ async function saveHelperSettings(ev) {
 
 function updateSavebar() {
   const n = changed.size + gameChanged.size;
-  $("savebar").classList.toggle("hidden", n === 0);
+  $("savebar").classList.toggle("hidden", n === 0 || isAutoSaveOn());
   $("savebar-text").textContent = n === 1 ? tr("unsaved_1") : tr("unsaved_n", { n });
+  renderSettingsSubtabs();
+  if (n > 0 && isAutoSaveOn()) scheduleAutoSave();
 }
 
-async function saveSettings() {
+async function saveSettings(isAuto = false) {
+  clearTimeout(autoSaveTimer);
   try {
     const parts = [];
     let restartNeeded = false;
@@ -1149,17 +1228,38 @@ async function saveSettings() {
       const r = await api("/api/settings", { body: { values: Object.fromEntries(changed) } });
       if (r.live.length) parts.push(tr("saved_live", { list: r.live.map((x) => `${x.id} (${x.reply})`).join("; ") }));
       if (r.restart.length) { parts.push(tr("saved_restart", { list: r.restart.join(", ") })); restartNeeded = true; }
+      if (isAuto && settings) {
+        for (const [k, v] of changed.entries()) settings.values[k] = v;
+        changed.clear();
+      }
     }
     if (gameChanged.size) {
       const r = await api("/api/game-settings", { body: { values: Object.fromEntries(gameChanged) } });
       parts.push(tr("saved_game", { next: r.restart ? tr("saved_game_next") : "" }));
       restartNeeded ||= r.restart;
+      if (isAuto && settings && settings.game) {
+        for (const s of settings.game.values) {
+          if (gameChanged.has(s.key)) s.value = gameChanged.get(s.key);
+        }
+        gameChanged.clear();
+      }
+    }
+    if (isAuto) {
+      updateSavebar();
+      setAutoSaveState(lang === "de"
+        ? (restartNeeded ? "Gespeichert ✓ (Neustart nötig)" : "Gespeichert ✓")
+        : (restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓"));
+      refresh();
+      return;
     }
     const btn = restartNeeded && isUp() ? h("button", { class: "small", onclick: () => serverAction("restart") }, tr("restart_now")) : null;
     banner(tr("saved_prefix", { parts: parts.join(" ") }), "ok", btn);
     loadSettings();
     refresh();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    if (isAuto) setAutoSaveState(lang === "de" ? "Fehler!" : "Error!");
+    fail(e);
+  }
 }
 
 // ---- saves --------------------------------------------------------------------------------------
