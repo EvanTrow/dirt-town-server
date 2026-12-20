@@ -12,6 +12,7 @@ info_port = 27016         # UDP, server-browser queries; 0 disables
 control_port = 27017      # TCP on 127.0.0.1 only, admin console; 0 disables
 control_password = ""     # if set, a console client must send "auth <password>" first
 motd = "Welcome! Be nice to the dirt."
+chat_prefix = "Server"    # Short tag shown before server/auto-messages in in-game chat (e.g. [Server])
 # Seats including the server's own hidden one. The game allows 4; 5 keeps 4 players.
 # Above 4 is experimental (docs/re-ledger.md Q7). Range 2..8.
 player_cap = 5
