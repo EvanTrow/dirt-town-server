@@ -124,6 +124,7 @@ bool LoadConfig(std::string* error) {
 
     const auto& msg = doc->Get("messages");
     c.autoMsgEnabled = msg.GetBool("enabled", c.autoMsgEnabled);
+    c.autoMsgRandom = msg.GetBool("random", c.autoMsgRandom);
     c.autoMsgIntervalMin = std::clamp(int(msg.GetInt("interval_min", c.autoMsgIntervalMin)), 1, 1440);
     c.autoMessages = msg.GetStrings("list");
 

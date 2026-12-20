@@ -106,7 +106,9 @@ enabled = false
 
 [messages]
 # Optional periodic server announcements sent to connected dtclient players.
+# Prefix a message with "<minutes>|" for an individual timer, e.g. "10|Discord: ...".
 enabled = false
+random = false
 interval_min = 30
 list = [
   "Welcome! Press T to open in-game chat.",

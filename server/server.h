@@ -91,6 +91,7 @@ struct Config {
 
     // [messages]: automatic periodic server announcements
     bool autoMsgEnabled = false;
+    bool autoMsgRandom = false;
     int autoMsgIntervalMin = 30;
     std::vector<std::string> autoMessages;
 

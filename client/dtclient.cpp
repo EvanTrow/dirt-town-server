@@ -209,13 +209,12 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
             dt::client::Toast("Connected to " + field(0));
             if (!field(1).empty()) dt::client::Toast(field(1), 12);
             dt::client::ChatSetConnected(true);
-            if (!field(1).empty()) dt::client::ChatPush(s.serverName.empty() ? "Server" : s.serverName, field(1), true);
             break;
         case Type::Say: {
             std::string srv = s.serverName.empty() ? std::string("Server") : s.serverName;
             DT_INFO("server says: %s", field(0).c_str());
             dt::client::Toast(srv + ": " + field(0), 10);
-            dt::client::ChatPush(srv, field(0), true);
+            dt::client::ChatPush("Server", field(0), true);
             break;
         }
         case Type::Chat:
