@@ -122,6 +122,11 @@ bool LoadConfig(std::string* error) {
 
     c.asphaltEnabled = doc->Get("asphalt").GetBool("enabled", c.asphaltEnabled);
 
+    const auto& msg = doc->Get("messages");
+    c.autoMsgEnabled = msg.GetBool("enabled", c.autoMsgEnabled);
+    c.autoMsgIntervalMin = std::clamp(int(msg.GetInt("interval_min", c.autoMsgIntervalMin)), 1, 1440);
+    c.autoMessages = msg.GetStrings("list");
+
     if (c.publicIp.empty()) {
         if (error) *error = "[server] public_ip is required: it is the address players reach and goes into the server ID";
         return false;

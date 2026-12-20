@@ -78,6 +78,7 @@ struct Conn {
     double kickAt = 0;
     std::string kickReason;
     double since = 0;
+    double lastChatAt = -10.0;
 };
 
 std::recursive_mutex g_mu;
@@ -185,6 +186,26 @@ void HandleFrame(Conn& c, const dt::sc::Frame& f) {
             return;
         }
         SendFrame(c.h, {Type::Welcome, {srv::Cfg().name, g_motd, srv::HideApplied() ? "1" : "0"}});
+    } else if (f.type == Type::Chat) {
+        if (!c.modHello || c.closedByUs) return;
+        double now = Now();
+        if (now - c.lastChatAt < 0.5) return;  // basic flood guard
+        std::string raw = f.fields.empty() ? "" : f.fields[0];
+        std::string clean;
+        clean.reserve(std::min<std::size_t>(raw.size(), 240));
+        for (unsigned char ch : raw) {
+            if (clean.size() >= 240) break;
+            if (ch == '\r' || ch == '\n' || ch == '\t') clean.push_back(' ');
+            else if (ch >= 0x20) clean.push_back(char(ch));
+        }
+        std::size_t a = clean.find_first_not_of(' ');
+        if (a == std::string::npos) return;
+        std::size_t b = clean.find_last_not_of(' ');
+        clean = clean.substr(a, b - a + 1);
+        if (clean.empty()) return;
+        c.lastChatAt = now;
+        std::string sender = c.name.empty() ? "Player" : c.name;
+        srv::NetBroadcastChat(sender, clean);
     } else {
         DT_WARN("net: connection %u sent side-channel frame type %d, ignored", c.h, int(f.type));
     }
@@ -388,6 +409,13 @@ void NetSay(const std::string& text) {
             ++n;
         }
     DT_INFO("say (%d player(s) with dtclient): %s", n, text.c_str());
+}
+
+void NetBroadcastChat(const std::string& sender, const std::string& text) {
+    std::lock_guard lk(g_mu);
+    for (auto& [h, c] : g_conns)
+        if (c.modHello && !c.closedByUs) SendFrame(h, {dt::sc::Type::Chat, {sender, text}});
+    DT_INFO("chat: <%s> %s", sender.c_str(), text.c_str());
 }
 
 void NetBroadcastShutdown(int seconds, const std::string& text) {

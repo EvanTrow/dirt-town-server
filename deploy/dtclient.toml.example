@@ -23,6 +23,12 @@ enabled = true
 key = "Numpad+"
 prev_key = "Numpad-"
 
+[chat]
+# In-game multiplayer chat overlay (only active while connected to a dtserver).
+enabled = true
+# Key to open the chat input box (A-Z, Enter, F1-F12, etc.).
+key = "T"
+
 [asphalt]
 # Optional T26 asphalt material patch (must match the server's [asphalt] setting).
 enabled = false

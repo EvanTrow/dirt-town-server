@@ -17,6 +17,8 @@ int g_lastAnnounce = -1;
 bool g_autosaveWarned = false;
 double g_emptySince = -1;
 bool g_inIdleFps = false;
+double g_nextAutoMsgAt = -1;
+std::size_t g_autoMsgIdx = 0;
 
 // The game's window is SDL's ("SDL_app"). Offscreen it is hidden, so it is found by its class.
 void CloseGameWindow() {
@@ -83,6 +85,22 @@ void Tick() {
     if (Cfg().autosaveMinutes > 0 && !g_autosaveWarned) {
         g_autosaveWarned = true;
         DT_WARN("autosave: interval_min is set, but the save routine is not mapped yet (RE ledger Q5); no autosave");
+    }
+
+    // Automatic periodic server announcements (only while hosting and at least 1 player is online).
+    if (Cfg().autoMsgEnabled && !Cfg().autoMessages.empty() && NetIsHosting()) {
+        double now = NowS();
+        double period = double(std::max(1, Cfg().autoMsgIntervalMin)) * 60.0;
+        if (g_nextAutoMsgAt < 0) {
+            g_nextAutoMsgAt = now + period;
+        } else if (now >= g_nextAutoMsgAt) {
+            if (NetPlayerCount() > 0) {
+                const std::string& msg = Cfg().autoMessages[g_autoMsgIdx % Cfg().autoMessages.size()];
+                ++g_autoMsgIdx;
+                if (!msg.empty()) NetSay(msg);
+            }
+            g_nextAutoMsgAt = now + period;
+        }
     }
 
     if (g_stopAt < 0) return;

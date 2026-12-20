@@ -89,6 +89,11 @@ struct Config {
     // [asphalt]: optional in-memory TOML patch (common/asphalt_patch.cpp)
     bool asphaltEnabled = false;
 
+    // [messages]: automatic periodic server announcements
+    bool autoMsgEnabled = false;
+    int autoMsgIntervalMin = 30;
+    std::vector<std::string> autoMessages;
+
     // derived
     std::string baseDir;  // folder of the game exe, with trailing slash
     Endpoint publicEndpoint;
@@ -121,6 +126,7 @@ std::vector<PlayerRow> NetPlayers();
 int NetPlayerCount();
 bool NetKick(steam::HSteamNetConnection conn, const std::string& reason);
 void NetSay(const std::string& text);
+void NetBroadcastChat(const std::string& sender, const std::string& text);
 void NetBroadcastShutdown(int seconds, const std::string& text);
 void NetSetMotd(const std::string& motd);
 void NetTick();  // from the RunFrame tick

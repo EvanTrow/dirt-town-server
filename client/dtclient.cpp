@@ -39,6 +39,7 @@
 #include "../common/toml_lite.h"
 #include "../common/version.h"
 #include "browser.h"
+#include "chat.h"
 #include "switcher.h"
 #include "toast.h"
 
@@ -185,6 +186,18 @@ void SendHello(HSteamNetConnection h, ServerConn& s) {
     DT_INFO("sent hello to the server on connection %u", h);
 }
 
+void SendChatMessage(const std::string& text) {
+    if (text.empty() || !o_SendToConn) return;
+    std::lock_guard lk(g_mu);
+    auto bytes = dt::sc::Encode({dt::sc::Type::Chat, {text}});
+    for (auto& [h, s] : g_servers) {
+        if (s.helloSent && s.sockets) {
+            o_SendToConn(s.sockets, h, bytes.data(), uint32(bytes.size()), k_nSteamNetworkingSend_Reliable, nullptr);
+            break;
+        }
+    }
+}
+
 void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
     using dt::sc::Type;
     auto field = [&](std::size_t i) { return i < f.fields.size() ? f.fields[i] : std::string(); };
@@ -195,10 +208,19 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
             DT_INFO("welcome from '%s': %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast("Connected to " + field(0));
             if (!field(1).empty()) dt::client::Toast(field(1), 12);
+            dt::client::ChatSetConnected(true);
+            if (!field(1).empty()) dt::client::ChatPush(s.serverName.empty() ? "Server" : s.serverName, field(1), true);
             break;
-        case Type::Say:
+        case Type::Say: {
+            std::string srv = s.serverName.empty() ? std::string("Server") : s.serverName;
             DT_INFO("server says: %s", field(0).c_str());
-            dt::client::Toast((s.serverName.empty() ? std::string("Server") : s.serverName) + ": " + field(0), 10);
+            dt::client::Toast(srv + ": " + field(0), 10);
+            dt::client::ChatPush(srv, field(0), true);
+            break;
+        }
+        case Type::Chat:
+            DT_INFO("chat <%s>: %s", field(0).c_str(), field(1).c_str());
+            dt::client::ChatPush(field(0), field(1), false);
             break;
         case Type::Kick:
             s.kickReason = field(0);
@@ -208,6 +230,7 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
         case Type::Shutdown:
             DT_INFO("server stopping in %s s: %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast(field(1) + " (in " + field(0) + " s)", 12);
+            dt::client::ChatPush("Server", field(1) + " (in " + field(0) + " s)", true);
             break;
         default:
             DT_WARN("unknown side-channel frame %d", int(f.type));
@@ -322,7 +345,10 @@ bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, b
         std::lock_guard lk(g_mu);
         g_servers.erase(h);
         dt::client::BrowserSetConnectedCount(int(g_servers.size()));
-        if (g_servers.empty()) SetServerNotCrew(false);
+        if (g_servers.empty()) {
+            SetServerNotCrew(false);
+            dt::client::ChatSetConnected(false);
+        }
     }
     return o_Close(self, h, reason, debug, linger);
 }
@@ -395,11 +421,13 @@ int PatchImports(HMODULE exe, const char* dllName, Hook* hooks, int count) {
 unsigned KeyCode(const std::string& name) {
     std::string n;
     for (char c : name) n += char(std::tolower(static_cast<unsigned char>(c)));
+    if (n.size() == 1 && n[0] >= 'a' && n[0] <= 'z') return unsigned(std::toupper(static_cast<unsigned char>(n[0])));
     if (n.size() >= 2 && n[0] == 'f') {
         int f = std::atoi(n.c_str() + 1);
         if (f >= 1 && f <= 12) return unsigned(VK_F1 + f - 1);
     }
     static const std::map<std::string, unsigned> named = {
+        {"enter", VK_RETURN},      {"return", VK_RETURN},
         {"tab", VK_TAB},           {"insert", VK_INSERT},     {"home", VK_HOME},       {"end", VK_END},
         {"pageup", VK_PRIOR},      {"pagedown", VK_NEXT},     {"pause", VK_PAUSE},     {"scrolllock", VK_SCROLL},
         {"numpad+", VK_ADD},       {"num+", VK_ADD},          {"add", VK_ADD},
@@ -415,6 +443,7 @@ void Init() {
     DT_INFO("dtclient %s loaded", kModVersion);
 
     dt::client::BrowserConfig browser;
+    dt::client::ChatConfig chat;
     dt::client::SwitcherConfig switcher;
     bool asphaltEnabled = false;
     std::string err;
@@ -433,6 +462,16 @@ void Init() {
         browser.scale = b.GetFloat("scale", 1.0);
         if (!(browser.scale >= 0.5 && browser.scale <= 3.0)) browser.scale = 1.0;
         browser.listPath = b.GetString("servers", "");
+
+        const auto& ch = doc->Get("chat");
+        chat.enabled = ch.GetBool("enabled", true);
+        std::string chKey = ch.GetString("key", "T");
+        if (unsigned vk = KeyCode(chKey)) {
+            chat.key = vk;
+            chat.keyName = chKey;
+        } else {
+            DT_WARN("[chat] key = \"%s\" is not a key the chat knows; using T", chKey.c_str());
+        }
 
         const auto& sw = doc->Get("switcher");
         switcher.enabled = sw.GetBool("enabled", true);
@@ -526,6 +565,7 @@ void Init() {
         }
     }
     dt::client::BrowserStart(browser);
+    dt::client::ChatStart(chat, SendChatMessage);
     dt::client::SwitcherInstall(switcher);
 }
 

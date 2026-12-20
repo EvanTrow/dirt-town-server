@@ -103,3 +103,18 @@ ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 1,2
 [asphalt]
 # Optional T26 asphalt material patch (requires a matching asphalt paver mod + dtclient asphalt patch).
 enabled = false
+
+[messages]
+# Optional periodic server announcements sent to connected dtclient players.
+enabled = false
+interval_min = 30
+list = [
+  "Welcome! Press T to open in-game chat.",
+  "The server saves automatically every 5 minutes.",
+]
+
+[autorestart]
+# Optional scheduled daily restart handled by dtmanager.py (24h HH:MM local time).
+enabled = false
+time = "04:00"
+warn_minutes = 15

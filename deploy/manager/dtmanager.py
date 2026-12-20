@@ -159,11 +159,24 @@ SCHEMA = [
       "Not available yet (docs/re-ledger.md Q5). The game already saves every 5 minutes and as it closes.", lo=0, hi=1440),
     K("asphalt", "enabled", "bool", False, "Workable asphalt patch",
       "Optional in-memory patch (asphalt_patch.cpp). Note: requires the matching paver/asphalt mod and client-side loader/mod support. Keep off for pure vanilla servers."),
+    K("messages", "enabled", "bool", False, "Auto-messages enabled",
+      "Send periodic server announcements to connected dtclient players while hosting."),
+    K("messages", "interval_min", "int", 30, "Message interval (min)",
+      "Minutes between automatic messages (only sent while at least 1 player is online).", lo=1, hi=1440),
+    K("messages", "list", "list", [], "Messages (one per line)",
+      "Announcements cycled in order."),
+    K("autorestart", "enabled", "bool", False, "Scheduled daily restart",
+      "Automatically restart the server once a day at the configured local time (handled by dtmanager.py)."),
+    K("autorestart", "time", "str", "04:00", "Restart time (HH:MM)",
+      "24-hour local server time, e.g. 04:00."),
+    K("autorestart", "warn_minutes", "int", 15, "Warning before restart (min)",
+      "In-game warnings sent before the scheduled restart (e.g. 15, 5 and 1 min).", lo=1, hi=60),
 ]
 SCHEMA_BY_ID = {k["id"]: k for k in SCHEMA}
 SECTIONS = {
     "server": "Server", "host": "Hosted site", "render": "Headless running", "net": "Network",
     "steam": "Steam", "autohost": "Autohost (menu clicks)", "autosave": "Autosave", "map": "Site map",
+    "messages": "Auto-Messages", "autorestart": "Auto-Restart",
     "asphalt": "Asphalt (Mod)",
 }
 
@@ -555,6 +568,9 @@ class Supervisor:
         self.kill_reason = None  # set when the manager ends a crashed or frozen game
         self.unresponsive_since = None  # when the console stopped answering
         self.idle_since = None  # when the server's processes stopped using CPU
+        self._ar_last_check = 0.0
+        self._ar_warned: set[tuple[str, int]] = set()
+        self._ar_done_date: str | None = None
         threading.Thread(target=self._loop, name="supervise", daemon=True).start()
         threading.Thread(target=self._poll, name="poll", daemon=True).start()
 
@@ -625,6 +641,56 @@ class Supervisor:
                         log(f"cannot start the server: {e}")
                         self.state = "exited"
                         self.next_start_at = time.time() + 30
+            if time.time() - self._ar_last_check >= 15.0:
+                self._ar_last_check = time.time()
+                self._check_autorestart()
+
+    def _check_autorestart(self) -> None:
+        try:
+            cfg = load_config()
+            if not cfg_get(cfg, "autorestart.enabled"):
+                return
+            tstr = str(cfg_get(cfg, "autorestart.time") or "04:00").strip()
+            parts = tstr.split(":")
+            if len(parts) != 2:
+                return
+            th, tm = int(parts[0]), int(parts[1])
+            if not (0 <= th <= 23 and 0 <= tm <= 59):
+                return
+            warn_min = max(1, min(60, int(cfg_get(cfg, "autorestart.warn_minutes") or 15)))
+        except Exception:
+            return
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None or self.job is not None:
+                return
+            port, pw = self.console_cfg
+        now = time.localtime()
+        today = time.strftime("%Y-%m-%d", now)
+        if self._ar_done_date == today:
+            return
+        now_m = now.tm_hour * 60 + now.tm_min
+        tgt_m = th * 60 + tm
+        diff = tgt_m - now_m
+        if diff < 0:
+            return
+        if diff == 0:
+            self._ar_done_date = today
+            log(f"scheduled auto-restart at {th:02d}:{tm:02d}")
+            try:
+                self.with_server_stopped("scheduled restart", lambda: None, True, 30, "Scheduled server restart")
+            except Busy:
+                pass
+            return
+        warn_points = sorted({warn_min, 5, 1} & set(range(1, warn_min + 1)), reverse=True)
+        for wm in warn_points:
+            if diff == wm and (today, wm) not in self._ar_warned:
+                self._ar_warned.add((today, wm))
+                try:
+                    if port:
+                        console_call(port, pw, f"say Scheduled server restart in {wm} min", timeout=5.0)
+                except Exception:
+                    pass
+                log(f"auto-restart warning: {wm} min remaining")
 
     def _ready(self) -> bool:
         """The shim refuses to start without a public IPv4 address: wait for one instead."""

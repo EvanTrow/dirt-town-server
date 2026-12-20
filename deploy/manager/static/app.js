@@ -282,7 +282,8 @@ const I18N = {
     login_failed: "Invalid username or password.",
     sections: {
       server: "Server", host: "Hosted site", render: "Headless running", net: "Network",
-      steam: "Steam", autohost: "Autohost (menu clicks)", autosave: "Autosave", map: "Site map", asphalt: "Asphalt (Mod)",
+      steam: "Steam", autohost: "Autohost (menu clicks)", autosave: "Autosave", map: "Site map",
+      messages: "Auto-Messages", autorestart: "Auto-Restart", asphalt: "Asphalt (Mod)",
     },
   },
   de: {
@@ -562,7 +563,8 @@ const I18N = {
     login_failed: "Ungültiger Benutzername oder falsches Passwort.",
     sections: {
       server: "Server", host: "Gehostete Karte", render: "Headless-Betrieb", net: "Netzwerk",
-      steam: "Steam", autohost: "Autohost (Menü-Klicks)", autosave: "Autosave", map: "3D-Karte", asphalt: "Asphalt (Mod)",
+      steam: "Steam", autohost: "Autohost (Menü-Klicks)", autosave: "Autosave", map: "3D-Karte",
+      messages: "Auto-Nachrichten", autorestart: "Auto-Neustart", asphalt: "Asphalt (Mod)",
     },
   },
 };
