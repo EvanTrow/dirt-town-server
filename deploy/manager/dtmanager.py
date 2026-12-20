@@ -20,10 +20,16 @@ Python 3.11 or later, standard library only.
   DT_MAP_PORT       the site map's port: read-only, safe to publish         8090
   DT_MAP_BIND       the address it listens on                               0.0.0.0
 
-The page has no password and no TLS: anyone who reaches the port controls the server. Put it
-behind a reverse proxy that adds both (nginx with auth_basic, say), and publish the port only to
-that proxy. The site map (dtmap.py) is different: it only shows the site, so its port can go
-to players.
+  DT_WEB_USER,      one login for the page, asked for by the browser               (none)
+  DT_WEB_PASS       (HTTP Basic Auth); the user defaults to admin
+  DT_USERS_FILE     the page's user accounts, made on its Users tab         <game>/dtusers.json
+  DT_WEB_TRUSTED_PROXIES  proxies besides this machine's own whose X-Forwarded-For names the
+                    visitor, for the login limit: addresses or ranges, comma-separated
+
+Until a login is set (an account on the Users tab, or DT_WEB_PASS), the page has none: anyone who
+reaches the port controls the server. It never has TLS. Put it behind a reverse proxy that adds
+what is missing (nginx with auth_basic, say), and publish the port only to that proxy. The site
+map (dtmap.py) is different: it only shows the site, so its port can go to players.
 """
 from __future__ import annotations
 
@@ -1232,36 +1238,39 @@ def web_auth_config() -> tuple[str, str]:
     return user, password
 
 
-def check_basic_auth(header_value: str | None, expected_user: str, expected_pass: str) -> bool:
-    if not expected_pass:
-        return True
-    if not header_value or not header_value.startswith("Basic "):
-        return False
+def basic_credentials(header: str | None) -> tuple[str, str] | None:
+    """The name and password in an Authorization header, or None if it holds none."""
+    if not header or not header.startswith("Basic "):
+        return None
     try:
-        decoded = base64.b64decode(header_value[6:].strip(), validate=True).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return False
-    if ":" not in decoded:
-        return False
-    user, password = decoded.split(":", 1)
-    user_ok = hmac.compare_digest(user.encode("utf-8"), expected_user.encode("utf-8"))
-    pass_ok = hmac.compare_digest(password.encode("utf-8"), expected_pass.encode("utf-8"))
-    return user_ok and pass_ok
+        decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
+    except ValueError:  # not base64, or not UTF-8
+        return None
+    user, colon, password = decoded.partition(":")
+    return (user, password) if colon else None
 
 
 # ---- user accounts, sessions & bot protection -----------------------------------------------------
 USERS_LOCK = threading.Lock()
 SESSIONS: dict[str, dict] = {}  # token -> {"user": str, "role": str, "exp": float}
-LOGIN_FAILS: dict[str, list[float]] = {}  # ip -> [timestamps]
+AUTH_LOCK = threading.Lock()  # one password is checked at a time; taken before USERS_LOCK
+AUTH_KEY = secrets.token_bytes(32)
+LOGIN_FAILS: dict[str, dict[bytes, tuple[float, str]]] = {}  # ip -> {attempt: (when, user name)}
+GOOD_LOGINS: set[bytes] = set()  # attempts that were right, so Basic Auth is not hashed at every request
 SESSION_TTL_S = 86400 * 7
 RATE_WINDOW_S = 900
 RATE_MAX_FAILS = 5
 VALID_ROLES = ("admin", "mod")
 MOD_CONSOLE_CMDS = {"say", "kick", "ban", "unban", "bans", "players", "status", "help", "map"}
-ADMIN_ONLY_PATHS = {
-    "/api/settings", "/api/game-settings", "/api/mods", "/api/mods/upload", "/api/level", "/api/users",
-    "/api/saves/remove", "/api/saves/restore", "/api/saves/upload",
-}
+# The calls by handler name, not by path, so no other spelling of a path gets round them.
+# Anything in neither set needs an admin.
+OPEN_HANDLERS = {"get_api_auth_me", "post_api_auth_login", "post_api_auth_logout"}  # before signing in
+MOD_HANDLERS = {"get_api_state", "post_api_server", "post_api_console", "get_api_bans", "post_api_bans", "get_api_log"}
+API_PATH = re.compile(r"/api(?:/[a-z]+(?:-[a-z]+)*)+")
+
+
+class UsersFileError(Exception):
+    """dtusers.json is there but can't be used. The page stays shut: it must not fall open."""
 
 
 def users_path() -> str:
@@ -1287,15 +1296,20 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def load_users() -> dict[str, dict]:
+    """The accounts; none when there is no file."""
     p = users_path()
     try:
         with open(p, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict) and "hash" in v}
-    except (FileNotFoundError, OSError, ValueError):
-        pass
-    return {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise UsersFileError(f"{p} can't be read ({e}); fix it, or delete it to start without accounts") from None
+    users = {k: v for k, v in data.items()
+             if isinstance(v, dict) and isinstance(v.get("hash"), str)} if isinstance(data, dict) else {}
+    if not users:
+        raise UsersFileError(f"{p} holds no accounts; fix it, or delete it to start without accounts")
+    return users
 
 
 def save_users(users: dict[str, dict]) -> None:
@@ -1316,38 +1330,104 @@ def has_users() -> bool:
         return bool(load_users())
 
 
-def rate_check(ip: str) -> int:
-    """Return retry-after seconds if ip is locked out, else 0."""
+def recent_fails(ip: str) -> dict[bytes, tuple[float, str]]:  # call with AUTH_LOCK held
     now = time.time()
-    with USERS_LOCK:
-        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < RATE_WINDOW_S]
-        if arr:
-            LOGIN_FAILS[ip] = arr
-        else:
-            LOGIN_FAILS.pop(ip, None)
-        if len(arr) >= RATE_MAX_FAILS:
-            return max(1, int(RATE_WINDOW_S - (now - arr[0])))
-        return 0
-
-
-def rate_fail(ip: str) -> None:
-    now = time.time()
-    with USERS_LOCK:
-        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < RATE_WINDOW_S]
-        arr.append(now)
-        LOGIN_FAILS[ip] = arr
-
-
-def rate_clear(ip: str) -> None:
-    with USERS_LOCK:
+    if len(LOGIN_FAILS) > 1000:
+        for k in [k for k, v in LOGIN_FAILS.items() if all(now - t >= RATE_WINDOW_S for t, _ in v.values())]:
+            del LOGIN_FAILS[k]
+    fails = {k: v for k, v in LOGIN_FAILS.get(ip, {}).items() if now - v[0] < RATE_WINDOW_S}
+    if fails:
+        LOGIN_FAILS[ip] = fails
+    else:
         LOGIN_FAILS.pop(ip, None)
+    return fails
+
+
+def note_fail(ip: str, user: str, attempt: bytes | None = None) -> None:  # call with AUTH_LOCK held
+    LOGIN_FAILS.setdefault(ip, {})[attempt or secrets.token_bytes(16)] = (time.time(), user)
+
+
+def check_login(ip: str, user: str, password: str, form: bool = False) -> tuple[str | None, int]:
+    """Checks a name and password, from the login form or from Basic Auth: (role, 0) when right,
+    (None, 0) when wrong, (None, seconds) when this address has to wait after too many wrong ones.
+
+    The same wrong pair again tells a guesser nothing, so it counts once: a browser or a proxy
+    that sends one with every request does not lock its address out. Signing in on the form clears
+    the wrong ones for that name only, so it buys no more guesses at someone else's; Basic Auth,
+    which comes with every request, clears none.
+    """
+    expected_user, expected_pass = web_auth_config()
+    with AUTH_LOCK:
+        fails = recent_fails(ip)
+        if len(fails) >= RATE_MAX_FAILS:
+            return None, max(1, int(RATE_WINDOW_S - (time.time() - min(t for t, _ in fails.values()))))
+        with USERS_LOCK:
+            rec = load_users().get(user)
+        stored = rec["hash"] if rec else ""
+        # Keyed with what it is checked against, so a changed password is checked afresh.
+        attempt = hmac.digest(AUTH_KEY, json.dumps([user, password, stored, expected_user, expected_pass]).encode(), "sha256")
+        if attempt in fails:
+            return None, 0
+        role = None
+        if (expected_pass and hmac.compare_digest(user.encode(), expected_user.encode())
+                and hmac.compare_digest(password.encode(), expected_pass.encode())):
+            role = "admin"
+        elif rec and (attempt in GOOD_LOGINS or verify_password(password, stored)):
+            role = rec.get("role", "mod")
+            if len(GOOD_LOGINS) > 1000:
+                GOOD_LOGINS.clear()
+            GOOD_LOGINS.add(attempt)
+        if role is None:
+            note_fail(ip, user, attempt)
+            return None, 0
+        for k in [k for k, (_, name) in fails.items() if form and name == user]:
+            del fails[k]
+        return role, 0
+
+
+def trusted_proxy(ip: str) -> bool:
+    """A proxy whose X-Forwarded-For is believed: on this machine, or in DT_WEB_TRUSTED_PROXIES."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    for net in os.environ.get("DT_WEB_TRUSTED_PROXIES", "").split(","):
+        try:
+            if net.strip() and addr in ipaddress.ip_network(net.strip(), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def client_ip(peer: str, forwarded: list[str]) -> str:
+    """The visitor's address. Each proxy adds the address it was called from at the end of
+    X-Forwarded-For, so only the last ones, added by trusted proxies, can be believed: what comes
+    before them is whatever the visitor sent."""
+    ip = peer
+    hops = [h.strip() for h in ",".join(forwarded).split(",")]
+    while hops and trusted_proxy(ip):
+        hop = hops.pop()
+        try:
+            ip = str(ipaddress.ip_address(hop))
+        except ValueError:
+            break
+    return ip
 
 
 # ---- HTTP -----------------------------------------------------------------------------------------
 class HttpError(Exception):
-    def __init__(self, code: int, msg: str):
+    def __init__(self, code: int, msg: str, body: dict | None = None, headers: dict | None = None):
         super().__init__(msg)
         self.code = code
+        self.body = body or {}
+        self.headers = headers
+
+
+def locked_out(wait: int) -> HttpError:
+    return HttpError(429, f"too many failed logins; try again in {wait} s", {"retry_after": wait}, {"Retry-After": str(wait)})
 
 
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -1404,45 +1484,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return v
 
     def _client_ip(self) -> str:
-        peer = self.client_address[0] if self.client_address else "0.0.0.0"
-        if peer in ("127.0.0.1", "::1"):
-            xff = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-            if xff:
-                return xff
-        return peer
+        return client_ip(self.client_address[0], self.headers.get_all("X-Forwarded-For") or [])
 
-    def _session_user(self) -> tuple[str | None, str | None]:
-        raw_cookie = self.headers.get("Cookie", "")
-        if raw_cookie:
-            jar = http_cookies.SimpleCookie()
-            try:
-                jar.load(raw_cookie)
-                m = jar.get("dt_session")
-                if m and m.value:
-                    with USERS_LOCK:
-                        s = SESSIONS.get(m.value)
-                        if s and s["exp"] > time.time():
-                            return s["user"], s["role"]
-                        if s:
-                            SESSIONS.pop(m.value, None)
-            except Exception:
-                pass
-        hdr = self.headers.get("Authorization")
-        if hdr and hdr.startswith("Basic "):
-            try:
-                dec = base64.b64decode(hdr[6:].strip(), validate=True).decode("utf-8")
-                if ":" in dec:
-                    u, pw = dec.split(":", 1)
-                    eu, ep = web_auth_config()
-                    if ep and hmac.compare_digest(u.encode(), eu.encode()) and hmac.compare_digest(pw.encode(), ep.encode()):
-                        return eu, "admin"
-                    with USERS_LOCK:
-                        rec = load_users().get(u)
-                    if rec and verify_password(pw, rec.get("hash", "")):
-                        return u, rec.get("role", "mod")
-            except (ValueError, UnicodeDecodeError):
-                pass
-        return None, None
+    def _session_token(self) -> str | None:
+        try:
+            m = http_cookies.SimpleCookie(self.headers.get("Cookie", "")).get("dt_session")
+        except http_cookies.CookieError:
+            return None
+        return m.value if m and m.value else None
+
+    def _signed_in(self, accounts: bool) -> tuple[str | None, str | None, int]:
+        """Who sent this request: (user, role, 0), or (None, None, seconds to wait, if locked out)."""
+        token = self._session_token()
+        if accounts and token:
+            with USERS_LOCK:
+                s = SESSIONS.get(token)
+                if s and s["exp"] > time.time():
+                    return s["user"], s["role"], 0
+                SESSIONS.pop(token, None)
+        given = basic_credentials(self.headers.get("Authorization"))
+        if not given:
+            return None, None, 0
+        role, wait = check_login(self._client_ip(), *given)
+        return (given[0] if role else None), role, wait
+
+    def _authorize(self, path: str, handler: str) -> None:
+        """Sets who is asking, or raises. `handler` is the name of the /api/ call, "" for a file."""
+        self._user, self._role = None, None
+        accounts, basic = has_users(), bool(web_auth_config()[1])
+        if not accounts and not basic:
+            self._role = "admin"  # no login is set up: the page is open, as the README says
+            return
+        if accounts and (handler in OPEN_HANDLERS if handler else path in STATIC_FILES or path.startswith("/fonts/")):
+            return  # the login page itself
+        self._user, self._role, wait = self._signed_in(accounts)
+        if wait:
+            raise locked_out(wait)
+        if not self._role:
+            raise HttpError(401, "authentication required", headers=None if accounts else {
+                "WWW-Authenticate": 'Basic realm="Dirt Town Server Manager", charset="UTF-8"'})
+        if handler and handler not in OPEN_HANDLERS | MOD_HANDLERS:
+            self._require_admin()
 
     def _cookie_header(self, token: str, max_age: int) -> str:
         parts = [f"dt_session={token}", "Path=/", "HttpOnly", "SameSite=Lax", f"Max-Age={max_age}"]
@@ -1457,60 +1539,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _route(self):
         url = urllib.parse.urlsplit(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
-        auth_user, auth_pass = web_auth_config()
-        users_exist = has_users()
-        self._user, self._role = None, None
-
-        # Legacy DT_WEB_PASS-only mode (no dtusers.json): preserve exact HTTP Basic Auth behavior.
-        if auth_pass and not users_exist:
-            if not check_basic_auth(self.headers.get("Authorization"), auth_user, auth_pass):
-                self._send(
-                    401,
-                    b'{"error":"authentication required"}',
-                    "application/json",
-                    {"WWW-Authenticate": 'Basic realm="Dirt Town Server Manager", charset="UTF-8"'},
-                )
-                return
-            self._user, self._role = auth_user, "admin"
-        elif users_exist:
-            public_get = self.command in ("GET", "HEAD") and (
-                url.path in STATIC_FILES or url.path.startswith("/fonts/") or url.path == "/api/auth/me"
-            )
-            public_post = self.command == "POST" and url.path in ("/api/auth/login", "/api/auth/logout")
-            if not (public_get or public_post):
-                u, role = self._session_user()
-                if not u:
-                    self._json({"error": "authentication required"}, 401)
-                    return
-                self._user, self._role = u, role
-                if url.path in ADMIN_ONLY_PATHS and role != "admin":
-                    self._json({"error": "admin role required"}, 403)
-                    return
-        else:
-            # First-run setup mode (no dtusers.json and no DT_WEB_PASS):
-            # Lock all API endpoints until an admin is created locally on the server.
-            public_get = self.command in ("GET", "HEAD") and (
-                url.path in STATIC_FILES or url.path.startswith("/fonts/") or url.path == "/api/auth/me"
-            )
-            public_post = self.command == "POST" and url.path == "/api/auth/setup"
-            if not (public_get or public_post):
-                self._json({"error": "initial admin setup required"}, 403)
-                return
-            self._user, self._role = None, None
-
+        name = ("post" if self.command == "POST" else "get") + url.path.replace("/", "_").replace("-", "_")
+        fn = getattr(self, name, None) if API_PATH.fullmatch(url.path) else None
         try:
+            self._authorize(url.path, name if fn else "")
             if self.command in ("GET", "HEAD"):
                 if url.path in STATIC_FILES:
-                    name, ctype = STATIC_FILES[url.path]
-                    with open(os.path.join(STATIC, name), "rb") as f:
+                    file, ctype = STATIC_FILES[url.path]
+                    with open(os.path.join(STATIC, file), "rb") as f:
                         return self._send(200, f.read(), ctype)
                 if url.path.startswith("/fonts/"):
                     data = dtassets.game_font(GAME, url.path[len("/fonts/"):])
                     if data is None:
                         raise HttpError(404, "no such font")
                     return self._send(200, data, "font/ttf", {"Cache-Control": "public, max-age=86400"})
-                fn = getattr(self, "get_" + url.path.strip("/").replace("/", "_").replace("-", "_"), None)
-                if not url.path.startswith("/api/") or fn is None:
+                if fn is None:
                     raise HttpError(404, "not found")
                 return fn(q)
             if self.command == "POST":
@@ -1518,13 +1561,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # which this server never allows.
                 if self.headers.get("X-DT") != "1":
                     raise HttpError(403, "missing X-DT header")
-                fn = getattr(self, "post_" + url.path.strip("/").replace("/", "_").replace("-", "_"), None)
-                if not url.path.startswith("/api/") or fn is None:
+                if fn is None:
                     raise HttpError(404, "not found")
                 return fn(q)
             raise HttpError(405, "method not allowed")
         except HttpError as e:
-            self._json({"error": str(e)}, e.code)
+            self._json({"error": str(e), **e.body}, e.code, e.headers)
+        except UsersFileError as e:
+            self._json({"error": str(e)}, 503)
         except Busy as e:
             self._json({"error": str(e)}, 409)
         except ConsoleError as e:
@@ -2042,78 +2086,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise
 
     # -- auth & users
-    def _is_local(self) -> bool:
-        return self._client_ip() in ("127.0.0.1", "::1")
-
     def get_api_auth_me(self, q):
-        users_exist = has_users()
-        _, auth_pass = web_auth_config()
-        u, role = self._session_user() if users_exist else (self._user, self._role)
-        needs_setup = (not users_exist) and (not auth_pass)
-        self._json({
-            "auth_required": bool(users_exist or auth_pass),
-            "needs_setup": needs_setup,
-            "is_local": self._is_local() or env_flag("DT_ALLOW_REMOTE_SETUP", False),
-            "has_users": users_exist,
-            "user": u,
-            "role": role if u else None,
-        })
-
-    def post_api_auth_setup(self, q):
-        _, auth_pass = web_auth_config()
-        if has_users() or auth_pass:
-            raise HttpError(409, "setup already completed")
-        if not (self._is_local() or env_flag("DT_ALLOW_REMOTE_SETUP", False)):
-            raise HttpError(403, "initial setup is only allowed locally on the server (127.0.0.1)")
-        b = self._json_body()
-        username = str(b.get("username", "")).strip()
-        password = str(b.get("password", ""))
-        password2 = str(b.get("password2", password))
-        if not re.match(r"^[A-Za-z0-9_.-]{2,32}$", username):
-            raise HttpError(400, "username must be 2-32 chars (letters, digits, _ . -)")
-        if len(password) < 8:
-            raise HttpError(400, "password must be at least 8 characters")
-        if password != password2:
-            raise HttpError(400, "passwords do not match")
-        with USERS_LOCK:
-            if load_users():
-                raise HttpError(409, "setup already completed")
-            save_users({username: {"hash": hash_password(password), "role": "admin", "created": int(time.time())}})
-            tok = secrets.token_urlsafe(32)
-            SESSIONS[tok] = {"user": username, "role": "admin", "exp": time.time() + SESSION_TTL_S}
-        log(f"initial admin created locally: {username}")
-        self._json({"ok": True, "user": username, "role": "admin"}, 200,
-                   {"Set-Cookie": self._cookie_header(tok, SESSION_TTL_S)})
+        accounts = has_users()
+        # With accounts this is asked before signing in, so _authorize has not looked who it is.
+        user, role = self._signed_in(True)[:2] if accounts else (self._user, self._role)
+        self._json({"auth_required": accounts or bool(web_auth_config()[1]), "has_users": accounts,
+                    "user": user, "role": role})
 
     def post_api_auth_login(self, q):
         ip = self._client_ip()
-        retry = rate_check(ip)
-        if retry:
-            self._json({"error": f"too many failed logins; try again in {retry} s", "retry_after": retry},
-                       429, {"Retry-After": str(retry)})
-            return
         b = self._json_body()
+        username = str(b.get("username", "")).strip()
         # Hidden honeypot field: bots fill it, humans never see it.
         if str(b.get("website", "")).strip():
-            rate_fail(ip)
-            time.sleep(0.4)
-            raise HttpError(401, "invalid credentials")
-        username = str(b.get("username", "")).strip()
-        password = str(b.get("password", ""))
-        ok_role = None
-        eu, ep = web_auth_config()
-        if ep and hmac.compare_digest(username.encode(), eu.encode()) and hmac.compare_digest(password.encode(), ep.encode()):
-            ok_role = "admin"
+            with AUTH_LOCK:
+                if len(recent_fails(ip)) < RATE_MAX_FAILS:
+                    note_fail(ip, username)
+            ok_role, wait = None, 0
         else:
-            with USERS_LOCK:
-                rec = load_users().get(username)
-            if rec and verify_password(password, rec.get("hash", "")):
-                ok_role = rec.get("role", "mod")
+            ok_role, wait = check_login(ip, username, str(b.get("password", "")), form=True)
+        if wait:
+            raise locked_out(wait)
         if not ok_role:
-            rate_fail(ip)
             time.sleep(0.4)
             raise HttpError(401, "invalid credentials")
-        rate_clear(ip)
         tok = secrets.token_urlsafe(32)
         with USERS_LOCK:
             now = time.time()
@@ -2125,17 +2121,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    {"Set-Cookie": self._cookie_header(tok, SESSION_TTL_S)})
 
     def post_api_auth_logout(self, q):
-        raw_cookie = self.headers.get("Cookie", "")
-        if raw_cookie:
-            jar = http_cookies.SimpleCookie()
-            try:
-                jar.load(raw_cookie)
-                m = jar.get("dt_session")
-                if m and m.value:
-                    with USERS_LOCK:
-                        SESSIONS.pop(m.value, None)
-            except Exception:
-                pass
+        self._body()  # unread, it would be taken for the start of the next request
+        with USERS_LOCK:
+            SESSIONS.pop(self._session_token(), None)
         self._json({"ok": True}, 200, {"Set-Cookie": self._cookie_header("", 0)})
 
     def get_api_users(self, q):
@@ -2177,6 +2165,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise HttpError(400, "password must be at least 8 characters")
                 users[username]["hash"] = hash_password(password)
                 save_users(users)
+                own = self._session_token()  # whoever else is signed in with the old password is out
+                for k in [k for k, v in SESSIONS.items() if v["user"] == username and k != own]:
+                    SESSIONS.pop(k, None)
                 log(f"web user password changed: {username}")
             elif action == "role":
                 if username not in users:
@@ -2310,13 +2301,14 @@ def main() -> int:
     bind = os.environ.get("DT_WEB_BIND", "0.0.0.0")
     httpd = Server((bind, port), Handler)
     threading.Thread(target=httpd.serve_forever, name="http", daemon=True).start()
-    auth_user, auth_pass = web_auth_config()
-    if has_users():
-        log(f"web manager {VERSION} on http://{bind}:{port}/ (user accounts enabled via {users_path()}; use TLS/proxy for public access)")
-    elif auth_pass:
-        log(f"web manager {VERSION} on http://{bind}:{port}/ (HTTP Basic Auth enabled for user '{auth_user}'; use TLS/proxy for public access)")
-    else:
-        log(f"web manager {VERSION} on http://{bind}:{port}/ (LOCKED until first admin is created locally at http://127.0.0.1:{port}/)")
+    try:
+        login = (f"user accounts in {users_path()}" if has_users() else
+                 f"one login, '{web_auth_config()[0]}' (DT_WEB_PASS)" if web_auth_config()[1] else
+                 "no login: anyone who reaches it controls the server. Add a user on its Users tab, set "
+                 "DT_WEB_PASS, or put a proxy with a password in front")
+    except UsersFileError as e:
+        login = f"shut: {e}"
+    log(f"web manager {VERSION} on http://{bind}:{port}/ ({login})")
     dtmap.start(GAME, map_status)
 
     done = threading.Event()

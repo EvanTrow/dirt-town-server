@@ -248,12 +248,6 @@ const I18N = {
     lbl_backup_keep: "Keep backups",
     btn_save_helper: "Save helper settings",
     ban_helper_saved: "Helper settings saved (restart helper to apply).",
-    setup_title: "Initial setup",
-    setup_note: "Create the first Admin account to unlock the server panel. Setup is only allowed locally on the server.",
-    setup_remote: "For security, please open this page directly on the server (http://127.0.0.1:8080/) to create the first Admin account.",
-    pass2_label: "Confirm password",
-    btn_setup: "Create Admin",
-    err_pass_match: "Passwords do not match.",
     btn_logout: "Logout",
     h_users: "Users",
     users_note: "Manage panel accounts stored in dtusers.json (PBKDF2-SHA256 hashed). Admins have full access; Mods can view status/logs, kick/ban and use say. For public internet access, always put HTTPS (Nginx/Caddy) in front.",
@@ -528,12 +522,6 @@ const I18N = {
     lbl_backup_keep: "Backups behalten",
     btn_save_helper: "Helper-Einstellungen speichern",
     ban_helper_saved: "Helper-Einstellungen gespeichert (Helper neu starten).",
-    setup_title: "Ersteinrichtung",
-    setup_note: "Lege den ersten Admin-Account an, um das Serverpanel freizuschalten. Die Einrichtung ist nur lokal auf dem Server erlaubt.",
-    setup_remote: "Aus Sicherheitsgründen öffne diese Seite bitte direkt auf dem Server (http://127.0.0.1:8080/), um den ersten Admin anzulegen.",
-    pass2_label: "Passwort wiederholen",
-    btn_setup: "Admin anlegen",
-    err_pass_match: "Passwörter stimmen nicht überein.",
     btn_logout: "Abmelden",
     h_users: "Benutzer",
     users_note: "Verwalte Panel-Konten in dtusers.json (PBKDF2-SHA256-gehasht). Admins haben Vollzugriff; Mods sehen Status/Logs und dürfen kicken, bannen und say nutzen. Für öffentlichen Internet-Zugriff immer HTTPS (Nginx/Caddy) davor hängen.",
@@ -572,7 +560,7 @@ let lang = (() => {
     const saved = localStorage.getItem("dt_lang");
     if (saved === "de" || saved === "en") return saved;
   } catch { /* ignore */ }
-  return "en";
+  return /^de\b/i.test(navigator.language || "") ? "de" : "en"; // none chosen yet: the browser's own
 })();
 
 function tr(key, vars = null) {
@@ -587,9 +575,14 @@ function sectionTitle(sec, fallback) {
   return (I18N[lang] && I18N[lang].sections && I18N[lang].sections[sec]) || fallback;
 }
 
+// Only a language someone picked is kept, so the browser's own goes on deciding until then.
+function chooseLang(next) {
+  try { localStorage.setItem("dt_lang", next); } catch { /* ignore */ }
+  applyLang(next);
+}
+
 function applyLang(next, rerender = true) {
   lang = next === "de" ? "de" : "en";
-  try { localStorage.setItem("dt_lang", lang); } catch { /* ignore */ }
   document.documentElement.lang = lang;
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
     btn.setAttribute("aria-pressed", btn.dataset.lang === lang ? "true" : "false");
@@ -1437,17 +1430,11 @@ async function uploadMod(ev) {
 }
 
 // ---- auth & users -------------------------------------------------------------------------------
-let authInfo = { auth_required: false, needs_setup: false, is_local: false, has_users: false, user: null, role: null };
+let authInfo = { auth_required: false, has_users: false, user: null, role: null };
 
 function applyAuthUi() {
-  const needsSetup = !!authInfo.needs_setup;
-  const locked = needsSetup || (authInfo.auth_required && authInfo.has_users && !authInfo.user);
-  $("setup-screen").classList.toggle("hidden", !needsSetup);
-  if (needsSetup) {
-    $("setup-remote").classList.toggle("hidden", !!authInfo.is_local);
-    $("setup-fields").classList.toggle("hidden", !authInfo.is_local);
-  }
-  $("login-screen").classList.toggle("hidden", needsSetup || !locked);
+  const locked = authInfo.has_users && !authInfo.user;
+  $("login-screen").classList.toggle("hidden", !locked);
   const badge = $("user-badge");
   const logoutBtn = $("btn-logout");
   if (authInfo.user && authInfo.has_users) {
@@ -1472,31 +1459,7 @@ async function checkAuth() {
     authInfo = await api("/api/auth/me");
   } catch { /* ignore */ }
   applyAuthUi();
-  return !(authInfo.needs_setup || (authInfo.auth_required && authInfo.has_users && !authInfo.user));
-}
-
-async function doSetup(ev) {
-  ev.preventDefault();
-  const err = $("setup-err");
-  err.classList.add("hidden");
-  const username = $("setup-user").value.trim();
-  const password = $("setup-pass").value;
-  const password2 = $("setup-pass2").value;
-  if (password !== password2) {
-    err.textContent = tr("err_pass_match");
-    err.classList.remove("hidden");
-    return;
-  }
-  try {
-    await api("/api/auth/setup", { body: { username, password, password2 } });
-    $("setup-pass").value = $("setup-pass2").value = "";
-    await checkAuth();
-    showTab();
-    refresh();
-  } catch (e) {
-    err.textContent = e.message || String(e);
-    err.classList.remove("hidden");
-  }
+  return !authInfo.has_users || !!authInfo.user;
 }
 
 async function doLogin(ev) {
@@ -1671,7 +1634,7 @@ function showTab() {
 
 document.addEventListener("DOMContentLoaded", () => {
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
-    btn.onclick = () => applyLang(btn.dataset.lang);
+    btn.onclick = () => chooseLang(btn.dataset.lang);
   }
   applyLang(lang, false);
   askSetup();
@@ -1700,7 +1663,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("ban-form").onsubmit = addBan;
   $("user-form").onsubmit = addUser;
   $("login-form").onsubmit = doLogin;
-  $("setup-form").onsubmit = doSetup;
   $("btn-logout").onclick = doLogout;
   $("console-form").onsubmit = sendConsole;
   $("console-in").onkeydown = consoleKeys;
@@ -1718,7 +1680,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   setInterval(() => {
-    if (authInfo.needs_setup || (authInfo.auth_required && authInfo.has_users && !authInfo.user)) return;
+    if (authInfo.has_users && !authInfo.user) return;
     refresh();
     if (tab === "logs" && $("log-follow").checked) loadLog();
   }, 3000);

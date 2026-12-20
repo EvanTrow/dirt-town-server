@@ -94,7 +94,7 @@ let lang = (() => {
     const saved = localStorage.getItem("dt_lang");
     if (saved === "de" || saved === "en") return saved;
   } catch { /* ignore */ }
-  return "en";
+  return /^de\b/i.test(navigator.language || "") ? "de" : "en"; // none chosen yet: the browser's own
 })();
 
 function tr(key, vars = null) {
@@ -105,9 +105,14 @@ function tr(key, vars = null) {
   return s;
 }
 
+// Only a language someone picked is kept, so the browser's own goes on deciding until then.
+function chooseLang(next) {
+  try { localStorage.setItem("dt_lang", next); } catch { /* ignore */ }
+  applyLang(next);
+}
+
 function applyLang(next, rerender = true) {
   lang = next === "de" ? "de" : "en";
-  try { localStorage.setItem("dt_lang", lang); } catch { /* ignore */ }
   document.documentElement.lang = lang;
   document.title = tr("doc_title");
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
@@ -810,7 +815,7 @@ function setPollRate(ms) {
 
 async function start() {
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
-    btn.addEventListener("click", () => applyLang(btn.dataset.lang));
+    btn.addEventListener("click", () => chooseLang(btn.dataset.lang));
   }
   try {
     const savedPoll = parseInt(localStorage.getItem("dt_map_poll") || "10000", 10);
