@@ -103,6 +103,7 @@ FnSteamNetConnectionStatusChanged g_gameGlobalCb = nullptr;
 FnSteamNetConnectionStatusChanged g_gameConnCb = nullptr;  // from a ConnectP2P option, if any
 std::atomic<bool> g_toastsWanted{true};
 std::atomic<bool> g_toastsStarted{false};
+std::atomic<bool> g_chatEnabled{true};
 
 // ---- a sale's crew ----
 
@@ -213,8 +214,11 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
         case Type::Say: {
             std::string srv = s.serverName.empty() ? std::string("Server") : s.serverName;
             DT_INFO("server says: %s", field(0).c_str());
-            dt::client::Toast(srv + ": " + field(0), 10);
-            dt::client::ChatPush("Server", field(0), true);
+            if (g_chatEnabled) {
+                dt::client::ChatPush("Server", field(0), true);
+            } else {
+                dt::client::Toast(srv + ": " + field(0), 10);
+            }
             break;
         }
         case Type::Chat:
@@ -563,6 +567,7 @@ void Init() {
             PatchImports(exe, "steam_api64.dll", undo, u);
         }
     }
+    g_chatEnabled = chat.enabled;
     dt::client::BrowserStart(browser);
     dt::client::ChatStart(chat, SendChatMessage);
     dt::client::SwitcherInstall(switcher);
