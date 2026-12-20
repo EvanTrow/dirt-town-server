@@ -23,6 +23,7 @@ struct Config {
     int controlPort = 27017;  // loopback TCP admin console; 0 disables
     std::string controlPassword;
     std::string motd;
+    std::string chatPrefix = "Server";
     int playerCap = 5;  // total seats including the hidden server player
     bool hideServer = true;  // keep the server's own figure stowed, so players never see it
     std::string banFile = "bans.txt";

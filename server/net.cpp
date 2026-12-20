@@ -185,7 +185,7 @@ void HandleFrame(Conn& c, const dt::sc::Frame& f) {
             srv::NetKick(c.h, reason);
             return;
         }
-        SendFrame(c.h, {Type::Welcome, {srv::Cfg().name, g_motd, srv::HideApplied() ? "1" : "0"}});
+        SendFrame(c.h, {Type::Welcome, {srv::Cfg().name, g_motd, srv::HideApplied() ? "1" : "0", srv::Cfg().chatPrefix}});
     } else if (f.type == Type::Chat) {
         if (!c.modHello || c.closedByUs) return;
         double now = Now();

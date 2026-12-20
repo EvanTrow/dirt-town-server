@@ -94,6 +94,7 @@ struct ServerConn {
     void* sockets = nullptr;  // the interface the game dialed on
     bool helloSent = false;
     std::string serverName;
+    std::string chatPrefix = "Server";
     std::string kickReason;
 };
 
@@ -205,6 +206,7 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
     switch (f.type) {
         case Type::Welcome:
             s.serverName = field(0);
+            s.chatPrefix = field(3).empty() ? std::string("Server") : field(3);
             SetServerNotCrew(field(2) == "1");
             DT_INFO("welcome from '%s': %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast("Connected to " + field(0));
@@ -213,9 +215,10 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
             break;
         case Type::Say: {
             std::string srv = s.serverName.empty() ? std::string("Server") : s.serverName;
+            std::string tag = s.chatPrefix.empty() ? std::string("Server") : s.chatPrefix;
             DT_INFO("server says: %s", field(0).c_str());
             if (g_chatEnabled) {
-                dt::client::ChatPush("Server", field(0), true);
+                dt::client::ChatPush(tag, field(0), true);
             } else {
                 dt::client::Toast(srv + ": " + field(0), 10);
             }
@@ -230,11 +233,13 @@ void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
             DT_INFO("kicked: %s", field(0).c_str());
             dt::client::Toast("Removed from the server: " + field(0), 15);
             break;
-        case Type::Shutdown:
+        case Type::Shutdown: {
+            std::string tag = s.chatPrefix.empty() ? std::string("Server") : s.chatPrefix;
             DT_INFO("server stopping in %s s: %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast(field(1) + " (in " + field(0) + " s)", 12);
-            dt::client::ChatPush("Server", field(1) + " (in " + field(0) + " s)", true);
+            dt::client::ChatPush(tag, field(1) + " (in " + field(0) + " s)", true);
             break;
+        }
         default:
             DT_WARN("unknown side-channel frame %d", int(f.type));
     }

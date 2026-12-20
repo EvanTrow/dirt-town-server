@@ -93,6 +93,8 @@ SCHEMA = [
     K("server", "control_password", "secret", "", "Console password",
       "If set, console clients must send it first. This page reads it from the file."),
     K("server", "motd", "str", "", "Message of the day", "Shown to players who have dtclient as they join.", live="motd"),
+    K("server", "chat_prefix", "str", "Server", "Chat prefix",
+      "Short tag shown before server & auto-messages in the in-game chat (e.g. [Server] or [T26])."),
     K("server", "player_cap", "int", 5, "Seats",
       "Counting the server's own hidden seat: 5 keeps the game's 4 players. More than 5 is experimental "
       "(docs/re-ledger.md Q7).", live="cap", lo=2, hi=8),
