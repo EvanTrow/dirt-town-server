@@ -51,4 +51,23 @@ std::optional<Endpoint> ParseServerRef(const std::string& text, std::uint16_t de
     return DecodeId(id, IdKind::Server);
 }
 
+std::optional<Ipv4Cidr> ParseIpv4Cidr(const std::string& text) {
+    auto slash = text.find('/');
+    if (slash == std::string::npos) return std::nullopt;
+    auto ipPart = text.substr(0, slash);
+    auto prefixPart = text.substr(slash + 1);
+    if (ipPart.empty() || prefixPart.empty()) return std::nullopt;
+    if (ipPart[0] < '0' || ipPart[0] > '9' || prefixPart[0] < '0' || prefixPart[0] > '9') return std::nullopt;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    char tail = 0;
+    if (std::sscanf(ipPart.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) != 4) return std::nullopt;
+    if (a > 255 || b > 255 || c > 255 || d > 255) return std::nullopt;
+    unsigned prefix = 0;
+    auto [p, ec] = std::from_chars(prefixPart.data(), prefixPart.data() + prefixPart.size(), prefix);
+    if (ec != std::errc() || p != prefixPart.data() + prefixPart.size() || prefix > 32) return std::nullopt;
+    std::uint32_t ip = (a << 24) | (b << 16) | (c << 8) | d;
+    std::uint32_t mask = (prefix == 0) ? 0u : (~0u << (32u - prefix));
+    return Ipv4Cidr{ip & mask, mask};
+}
+
 }  // namespace dt

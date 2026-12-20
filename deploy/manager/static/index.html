@@ -14,62 +14,71 @@
     <span id="pill" class="pill">…</span>
   </div>
   <div class="controls">
-    <label class="inline">Warn players for <input id="warn" type="number" min="0" max="600" value="10"> s</label>
-    <button id="btn-start" class="primary">Start</button>
-    <button id="btn-restart">Restart</button>
-    <button id="btn-stop">Stop</button>
-    <button id="btn-kill" class="danger quiet" title="End the game at once, without saving">Kill</button>
+    <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang_label">
+      <button type="button" id="lang-de" data-lang="de" aria-pressed="false">DE</button>
+      <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+    </div>
+    <span id="user-badge" class="user-badge hidden"></span>
+    <button id="btn-logout" class="hidden" type="button" data-i18n="btn_logout">Logout</button>
+    <label class="inline"><span data-i18n="warn_players">Warn players for</span> <input id="warn" type="number" min="0" max="600" value="10"> s</label>
+    <button id="btn-start" class="primary" data-i18n="btn_start">Start</button>
+    <button id="btn-restart" data-i18n="btn_restart">Restart</button>
+    <button id="btn-stop" data-i18n="btn_stop">Stop</button>
+    <button id="btn-kill" class="danger quiet" title="End the game at once, without saving" data-i18n="btn_kill" data-i18n-title="btn_kill_title">Kill</button>
   </div>
 </header>
 <nav id="tabs">
-  <a href="#overview">Overview</a>
-  <a href="#site">Site</a>
-  <a href="#settings">Settings</a>
-  <a href="#saves">Saves</a>
-  <a href="#bans">Bans</a>
-  <a href="#console">Console</a>
-  <a href="#logs">Logs</a>
+  <a href="#overview" data-i18n="tab_overview">Overview</a>
+  <a href="#site" data-admin="1" data-i18n="tab_site">Site</a>
+  <a href="#settings" data-admin="1" data-i18n="tab_settings">Settings</a>
+  <a href="#saves" data-admin="1" data-i18n="tab_saves">Saves</a>
+  <a href="#mods" data-admin="1" data-i18n="tab_mods">Mods</a>
+  <a href="#bans" data-i18n="tab_bans">Bans</a>
+  <a href="#users" data-admin="1" data-i18n="tab_users">Users</a>
+  <a href="#console" data-i18n="tab_console">Console</a>
+  <a href="#logs" data-i18n="tab_logs">Logs</a>
+  <a id="nav-map" class="map-link hidden" href="#" target="_blank" rel="noopener"><span data-i18n="tab_map">3D Map</span> ↗</a>
 </nav>
 <div id="banner" class="banner hidden"></div>
 <main>
   <section id="tab-overview" class="tab">
     <div class="grid">
       <div class="card">
-        <h2>Server</h2>
+        <h2 data-i18n="h_server">Server</h2>
         <dl id="status" class="kv"></dl>
       </div>
       <div class="card">
-        <h2>Performance</h2>
+        <h2 data-i18n="h_perf">Performance</h2>
         <dl id="metrics" class="kv"></dl>
         <p class="note" id="metrics-note"></p>
       </div>
     </div>
     <div class="card">
-      <h2>Players <span id="pcount" class="muted"></span></h2>
+      <h2><span data-i18n="h_players">Players</span> <span id="pcount" class="muted"></span></h2>
       <div class="scroll"><table id="players" class="table"></table></div>
       <form id="say-form" class="row">
-        <input id="say" placeholder="Message to players who have dtclient" maxlength="300">
-        <button>Say</button>
+        <input id="say" placeholder="Message to players who have dtclient" data-i18n-ph="say_ph" maxlength="300">
+        <button data-i18n="btn_say">Say</button>
       </form>
     </div>
   </section>
 
   <section id="tab-site" class="tab">
     <div class="card">
-      <h2>Hosted site</h2>
-      <p class="note">The server opens this site and hosts it as it starts, with no menus. Switching restarts the
+      <h2 data-i18n="h_hosted_site">Hosted site</h2>
+      <p class="note" data-i18n="site_note">The server opens this site and hosts it as it starts, with no menus. Switching restarts the
         server: players are warned, the game saves the current site as it closes, then it opens the new one.</p>
       <p id="site-current" class="current"></p>
-      <h3>Site</h3>
+      <h3 data-i18n="h_site">Site</h3>
       <div id="site-list" class="choices"></div>
       <div class="row">
-        <label class="grow">Or a site's .toml path <input id="site-custom" placeholder="Z:\path\to\site\site.toml"></label>
+        <label class="grow"><span data-i18n="site_custom_label">Or a site's .toml path</span> <input id="site-custom" placeholder="Z:\path\to\site\site.toml"></label>
       </div>
-      <h3>Save</h3>
+      <h3 data-i18n="h_save">Save</h3>
       <div id="save-list" class="choices"></div>
       <div class="row end">
         <label class="inline"><input id="site-restart" type="checkbox" checked> <span id="site-restart-label">Restart now</span></label>
-        <button id="site-apply" class="primary">Host this site</button>
+        <button id="site-apply" class="primary" data-i18n="btn_host_site">Host this site</button>
       </div>
     </div>
   </section>
@@ -85,58 +94,100 @@
     <div id="autosave-toast" class="autosave-toast" aria-live="polite"></div>
     <div id="settings-form"></div>
     <div class="card" id="settings-card-game">
-      <h2>Game settings</h2>
+      <h2 data-i18n="h_game_settings">Game settings</h2>
       <p class="note" id="game-path"></p>
       <div id="game-form"></div>
     </div>
     <div id="savebar" class="savebar hidden">
       <span id="savebar-text"></span>
-      <button id="settings-revert">Undo</button>
-      <button id="settings-save" class="primary">Save changes</button>
+      <button id="settings-revert" data-i18n="btn_undo">Undo</button>
+      <button id="settings-save" class="primary" data-i18n="btn_save_changes">Save changes</button>
     </div>
   </section>
 
   <section id="tab-saves" class="tab">
     <div class="card">
-      <h2>Saves</h2>
-      <p class="note">The game writes its save every 5 minutes and as it closes, so a file it is using is replaced,
+      <h2 data-i18n="h_saves">Saves</h2>
+      <p class="note" data-i18n="saves_note">The game writes its save every 5 minutes and as it closes, so a file it is using is replaced,
         removed or restored with the server stopped. With “restart” ticked, the server stops for it and starts again.</p>
       <div class="scroll"><table id="saves" class="table"></table></div>
       <form id="upload-form" class="row">
         <input id="upload-file" type="file" accept=".save">
-        <label class="inline"><input id="upload-restart" type="checkbox" checked> Restart</label>
-        <button class="primary">Upload</button>
+        <label class="inline"><input id="upload-restart" type="checkbox" checked> <span data-i18n="lbl_restart">Restart</span></label>
+        <button class="primary" data-i18n="btn_upload">Upload</button>
       </form>
-      <p class="note">An upload with the same name as a save moves that save to the backups first.</p>
+      <p class="note" data-i18n="upload_note">An upload with the same name as a save moves that save to the backups first.</p>
     </div>
     <div class="card">
-      <h2>Backups</h2>
-      <p class="note">The game keeps earlier saves here, and removed or replaced saves land here too. Restore copies
+      <h2 data-i18n="h_backups">Backups</h2>
+      <p class="note" data-i18n="backups_note">The game keeps earlier saves here, and removed or replaced saves land here too. Restore copies
         one back over its save.</p>
       <div class="scroll"><table id="backups" class="table"></table></div>
     </div>
   </section>
 
+  <section id="tab-mods" class="tab">
+    <div class="card">
+      <h2><span data-i18n="h_mods">Mods</span> <span id="mcount" class="muted"></span></h2>
+      <p class="note" data-i18n="mods_note">Enable or disable server mods without deleting their files. Disabled mods are moved to mods_disabled/ next to mods/. Changes take effect after a server restart.</p>
+      <div class="row">
+        <label class="inline"><input id="mods-restart" type="checkbox"> <span data-i18n="mods_restart_lbl">Restart server after each change</span></label>
+        <span id="mods-path" class="muted grow right"></span>
+      </div>
+      <div id="mods-bulk" class="row hidden">
+        <span id="mods-sel-count" class="muted"></span>
+        <button id="mods-bulk-enable" class="small" type="button" data-i18n="btn_enable_sel">Enable selected</button>
+        <button id="mods-bulk-disable" class="small" type="button" data-i18n="btn_disable_sel">Disable selected</button>
+        <button id="mods-bulk-delete" class="small danger" type="button" data-i18n="btn_delete_sel">Delete selected</button>
+      </div>
+      <div class="scroll"><table id="mods" class="table"></table></div>
+      <form id="mod-upload-form" class="row">
+        <input id="mod-upload-file" type="file" accept=".zip">
+        <button class="primary" data-i18n="btn_mod_upload">Upload .zip</button>
+      </form>
+      <p class="note" data-i18n="mod_upload_note">Upload a zipped mod folder containing mod.toml (max. 256 MB). An existing active mod with the same ID is replaced.</p>
+    </div>
+  </section>
+
   <section id="tab-bans" class="tab">
     <div class="card">
-      <h2>Bans</h2>
+      <h2 data-i18n="h_bans">Bans</h2>
       <p class="note" id="bans-source"></p>
       <ul id="bans" class="list"></ul>
       <form id="ban-form" class="row">
-        <input id="ban-entry" placeholder="SteamID64 or IPv4 address" required>
-        <input id="ban-note" placeholder="Note (optional)" class="grow">
-        <button class="primary">Ban</button>
+        <input id="ban-entry" placeholder="SteamID64 or IPv4 address" data-i18n-ph="ban_entry_ph" required>
+        <input id="ban-note" placeholder="Note (optional)" data-i18n-ph="ban_note_ph" class="grow">
+        <button class="primary" data-i18n="btn_ban">Ban</button>
       </form>
+    </div>
+  </section>
+
+  <section id="tab-users" class="tab">
+    <div class="card">
+      <h2 data-i18n="h_users">Users</h2>
+      <p class="note" id="users-note" data-i18n="users_note">Manage panel accounts stored in dtusers.json (PBKDF2-SHA256 hashed). Admins have full access; Mods can view status/logs, kick/ban and use say. For public internet access, always put HTTPS (Nginx/Caddy) in front.</p>
+      <div class="scroll"><table id="users" class="table"></table></div>
+      <h3 data-i18n="h_user_add">Add user</h3>
+      <form id="user-form" class="row">
+        <input id="user-name" placeholder="Username" data-i18n-ph="user_ph" required minlength="2" maxlength="32" autocomplete="off">
+        <input id="user-pass" type="password" placeholder="Password (min. 8 chars)" data-i18n-ph="pass_ph" required minlength="8" autocomplete="new-password">
+        <select id="user-role">
+          <option value="mod" data-i18n="role_mod">Mod</option>
+          <option value="admin" data-i18n="role_admin">Admin</option>
+        </select>
+        <button class="primary" data-i18n="btn_user_add">Add</button>
+      </form>
+      <p class="note mono" id="users-path"></p>
     </div>
   </section>
 
   <section id="tab-console" class="tab">
     <div class="card">
-      <h2>Console</h2>
+      <h2 data-i18n="h_console">Console</h2>
       <pre id="console-out" class="term"></pre>
       <form id="console-form" class="row">
         <input id="console-in" class="grow mono" placeholder="help" autocomplete="off" spellcheck="false">
-        <button class="primary">Send</button>
+        <button class="primary" data-i18n="btn_send">Send</button>
       </form>
     </div>
   </section>
@@ -145,15 +196,15 @@
     <div class="card">
       <div class="row">
         <select id="log-source">
-          <option value="server">Server (dtserver.log)</option>
-          <option value="game">Game log</option>
-          <option value="output">Process output</option>
+          <option value="server" data-i18n="log_server">Server (dtserver.log)</option>
+          <option value="game" data-i18n="log_game">Game log</option>
+          <option value="output" data-i18n="log_output">Process output</option>
         </select>
         <select id="log-lines">
           <option>200</option><option selected>500</option><option>2000</option>
         </select>
-        <label class="inline"><input id="log-follow" type="checkbox" checked> Follow</label>
-        <button id="log-refresh">Refresh</button>
+        <label class="inline"><input id="log-follow" type="checkbox" checked> <span data-i18n="lbl_follow">Follow</span></label>
+        <button id="log-refresh" data-i18n="btn_refresh">Refresh</button>
         <span id="log-path" class="muted grow right"></span>
       </div>
       <pre id="log-out" class="term tall"></pre>
@@ -167,10 +218,39 @@
     <p id="ask-text"></p>
     <label id="ask-field" class="grow hidden"><span id="ask-label"></span><input id="ask-input" autocomplete="off"></label>
     <div class="row end">
-      <button id="ask-cancel" type="button">Cancel</button>
+      <button id="ask-cancel" type="button" data-i18n="btn_cancel">Cancel</button>
       <button id="ask-ok" class="primary">OK</button>
     </div>
   </form>
 </dialog>
+<div id="setup-screen" class="login-screen hidden">
+  <form id="setup-form" class="card login-card" autocomplete="off">
+    <h2 data-i18n="setup_title">Initial setup</h2>
+    <p class="note" id="setup-note" data-i18n="setup_note">Create the first Admin account to unlock the server panel. Setup is only allowed locally on the server.</p>
+    <p id="setup-remote" class="login-err hidden" data-i18n="setup_remote">For security, please open this page directly on the server (http://127.0.0.1:8080/) to create the first Admin account.</p>
+    <p id="setup-err" class="login-err hidden"></p>
+    <div id="setup-fields">
+      <label class="login-field"><span data-i18n="user_ph">Username</span><input id="setup-user" required minlength="2" maxlength="32" autocomplete="username"></label>
+      <label class="login-field"><span data-i18n="pass_ph">Password (min. 8 chars)</span><input id="setup-pass" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label class="login-field"><span data-i18n="pass2_label">Confirm password</span><input id="setup-pass2" type="password" required minlength="8" autocomplete="new-password"></label>
+      <div class="row end">
+        <button class="primary" data-i18n="btn_setup">Create Admin</button>
+      </div>
+    </div>
+  </form>
+</div>
+<div id="login-screen" class="login-screen hidden">
+  <form id="login-form" class="card login-card" autocomplete="on">
+    <h2 data-i18n="login_title">Sign in</h2>
+    <p class="note" data-i18n="login_note">Enter your Dirt Town server panel credentials.</p>
+    <p id="login-err" class="login-err hidden"></p>
+    <label class="login-field"><span data-i18n="user_ph">Username</span><input id="login-user" name="username" required autocomplete="username"></label>
+    <label class="login-field"><span data-i18n="pass_label">Password</span><input id="login-pass" name="password" type="password" required autocomplete="current-password"></label>
+    <input id="login-hp" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <div class="row end">
+      <button id="login-submit" class="primary" data-i18n="btn_login">Sign in</button>
+    </div>
+  </form>
+</div>
 </body>
 </html>

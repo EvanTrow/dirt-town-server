@@ -14,3 +14,9 @@ scale = 1.0
 # Where the server list is kept. Empty = %APPDATA%\Dirt Town\dtservers.toml, which game updates
 # and reinstalls leave alone.
 servers = ""
+
+[chat]
+# In-game multiplayer chat overlay (only active while connected to a dtserver).
+enabled = true
+# Key to open the chat input box (A-Z, Enter, F1-F12, etc.).
+key = "T"
