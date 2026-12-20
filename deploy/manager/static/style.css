@@ -34,6 +34,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--board); color: var(--ink); }
+html { scrollbar-gutter: stable; }
 body { font: 15px/1.45 var(--sans); }
 h1 { font-size: 20px; margin: 0; font-weight: 700; }
 h2 { font-size: 22px; margin: 0 0 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em;
@@ -320,12 +321,12 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
 }
 .subtab .dot { color: var(--red); font-size: 11px; }
 #tab-settings .card {
-  margin-top: 0;
+  margin: 0 0 14px;
   border-top: 2px solid var(--ink);
   position: relative;
   z-index: 1;
 }
-#tab-settings #settings-form .card + .card { margin-top: 14px; }
+#tab-settings .card:last-of-type { margin-bottom: 0; }
 .autosave-toggle {
   display: inline-flex;
   align-items: center;
