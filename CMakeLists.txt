@@ -46,6 +46,7 @@ set_target_properties(dtserver PROPERTIES OUTPUT_NAME steam_api64)
 # It carries the game's open-licensed fonts as resources (client/fonts/LICENSES.md).
 add_library(dtclient SHARED
   client/browser.cpp
+  client/chat.cpp
   client/dtclient.cpp
   client/dtclient.rc
   client/look.cpp

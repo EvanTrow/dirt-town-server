@@ -67,6 +67,9 @@ bool LoadConfig(std::string* error) {
     c.controlPort = int(s.GetInt("control_port", c.controlPort));
     c.controlPassword = s.GetString("control_password", c.controlPassword);
     c.motd = s.GetString("motd", c.motd);
+    c.chatPrefix = s.GetString("chat_prefix", c.chatPrefix);
+    if (c.chatPrefix.empty()) c.chatPrefix = "Server";
+    if (c.chatPrefix.size() > 32) c.chatPrefix.resize(32);
     c.playerCap = int(s.GetInt("player_cap", c.playerCap));
     c.hideServer = s.GetBool("hide_server", c.hideServer);
     c.banFile = s.GetString("ban_file", c.banFile);

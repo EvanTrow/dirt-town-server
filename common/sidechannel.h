@@ -23,6 +23,7 @@ enum class Type : std::uint8_t {
     Say = 3,       // server -> client: [text]
     Kick = 4,      // server -> client: [reason]
     Shutdown = 5,  // server -> client: [seconds, text]
+    Chat = 6,      // client -> server: [text]; server -> client: [sender, text]
 };
 
 struct Frame {

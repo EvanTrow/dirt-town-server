@@ -38,6 +38,7 @@
 #include "../common/toml_lite.h"
 #include "../common/version.h"
 #include "browser.h"
+#include "chat.h"
 #include "toast.h"
 
 using namespace dt::steam;
@@ -91,6 +92,7 @@ struct ServerConn {
     void* sockets = nullptr;  // the interface the game dialed on
     bool helloSent = false;
     std::string serverName;
+    std::string chatPrefix = "Server";
     std::string kickReason;
 };
 
@@ -100,6 +102,7 @@ FnSteamNetConnectionStatusChanged g_gameGlobalCb = nullptr;
 FnSteamNetConnectionStatusChanged g_gameConnCb = nullptr;  // from a ConnectP2P option, if any
 std::atomic<bool> g_toastsWanted{true};
 std::atomic<bool> g_toastsStarted{false};
+std::atomic<bool> g_chatEnabled{true};
 
 // ---- a sale's crew ----
 
@@ -183,30 +186,58 @@ void SendHello(HSteamNetConnection h, ServerConn& s) {
     DT_INFO("sent hello to the server on connection %u", h);
 }
 
+void SendChatMessage(const std::string& text) {
+    if (text.empty() || !o_SendToConn) return;
+    std::lock_guard lk(g_mu);
+    auto bytes = dt::sc::Encode({dt::sc::Type::Chat, {text}});
+    for (auto& [h, s] : g_servers) {
+        if (s.helloSent && s.sockets) {
+            o_SendToConn(s.sockets, h, bytes.data(), uint32(bytes.size()), k_nSteamNetworkingSend_Reliable, nullptr);
+            break;
+        }
+    }
+}
+
 void HandleFrame(ServerConn& s, const dt::sc::Frame& f) {
     using dt::sc::Type;
     auto field = [&](std::size_t i) { return i < f.fields.size() ? f.fields[i] : std::string(); };
     switch (f.type) {
         case Type::Welcome:
             s.serverName = field(0);
+            s.chatPrefix = field(3).empty() ? std::string("Server") : field(3);
             SetServerNotCrew(field(2) == "1");
             DT_INFO("welcome from '%s': %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast("Connected to " + field(0));
             if (!field(1).empty()) dt::client::Toast(field(1), 12);
+            dt::client::ChatSetConnected(true);
             break;
-        case Type::Say:
+        case Type::Say: {
+            std::string srv = s.serverName.empty() ? std::string("Server") : s.serverName;
+            std::string tag = s.chatPrefix.empty() ? std::string("Server") : s.chatPrefix;
             DT_INFO("server says: %s", field(0).c_str());
-            dt::client::Toast((s.serverName.empty() ? std::string("Server") : s.serverName) + ": " + field(0), 10);
+            if (g_chatEnabled) {
+                dt::client::ChatPush(tag, field(0), true);
+            } else {
+                dt::client::Toast(srv + ": " + field(0), 10);
+            }
+            break;
+        }
+        case Type::Chat:
+            DT_INFO("chat <%s>: %s", field(0).c_str(), field(1).c_str());
+            dt::client::ChatPush(field(0), field(1), false);
             break;
         case Type::Kick:
             s.kickReason = field(0);
             DT_INFO("kicked: %s", field(0).c_str());
             dt::client::Toast("Removed from the server: " + field(0), 15);
             break;
-        case Type::Shutdown:
+        case Type::Shutdown: {
+            std::string tag = s.chatPrefix.empty() ? std::string("Server") : s.chatPrefix;
             DT_INFO("server stopping in %s s: %s", field(0).c_str(), field(1).c_str());
             dt::client::Toast(field(1) + " (in " + field(0) + " s)", 12);
+            dt::client::ChatPush(tag, field(1) + " (in " + field(0) + " s)", true);
             break;
+        }
         default:
             DT_WARN("unknown side-channel frame %d", int(f.type));
     }
@@ -320,7 +351,10 @@ bool H_Close(void* self, HSteamNetConnection h, int reason, const char* debug, b
         std::lock_guard lk(g_mu);
         g_servers.erase(h);
         dt::client::BrowserSetConnectedCount(int(g_servers.size()));
-        if (g_servers.empty()) SetServerNotCrew(false);
+        if (g_servers.empty()) {
+            SetServerNotCrew(false);
+            dt::client::ChatSetConnected(false);
+        }
     }
     return o_Close(self, h, reason, debug, linger);
 }
@@ -393,11 +427,13 @@ int PatchImports(HMODULE exe, const char* dllName, Hook* hooks, int count) {
 unsigned KeyCode(const std::string& name) {
     std::string n;
     for (char c : name) n += char(std::tolower(static_cast<unsigned char>(c)));
+    if (n.size() == 1 && n[0] >= 'a' && n[0] <= 'z') return unsigned(std::toupper(static_cast<unsigned char>(n[0])));
     if (n.size() >= 2 && n[0] == 'f') {
         int f = std::atoi(n.c_str() + 1);
         if (f >= 1 && f <= 12) return unsigned(VK_F1 + f - 1);
     }
     static const std::map<std::string, unsigned> named = {
+        {"enter", VK_RETURN},  {"return", VK_RETURN},
         {"insert", VK_INSERT}, {"home", VK_HOME},   {"end", VK_END},         {"pageup", VK_PRIOR},
         {"pagedown", VK_NEXT}, {"pause", VK_PAUSE}, {"scrolllock", VK_SCROLL}};
     auto it = named.find(n);
@@ -410,6 +446,7 @@ void Init() {
     DT_INFO("dtclient %s loaded", kModVersion);
 
     dt::client::BrowserConfig browser;
+    dt::client::ChatConfig chat;
     std::string err;
     if (auto doc = dt::toml::ParseFile(dir + "dtclient.toml", &err)) {
         g_toastsWanted = doc->Get("ui").GetBool("toasts", true);
@@ -425,6 +462,15 @@ void Init() {
         browser.scale = b.GetFloat("scale", 1.0);
         if (!(browser.scale >= 0.5 && browser.scale <= 3.0)) browser.scale = 1.0;
         browser.listPath = b.GetString("servers", "");
+        const auto& ch = doc->Get("chat");
+        chat.enabled = ch.GetBool("enabled", true);
+        std::string chKey = ch.GetString("key", "T");
+        if (unsigned vk = KeyCode(chKey)) {
+            chat.key = vk;
+            chat.keyName = chKey;
+        } else {
+            DT_WARN("[chat] key = \"%s\" is not a key the chat knows; using T", chKey.c_str());
+        }
     }
     browser.toasts = g_toastsWanted;
     browser.gameDir = dir;
@@ -493,7 +539,9 @@ void Init() {
             PatchImports(exe, "steam_api64.dll", undo, u);
         }
     }
+    g_chatEnabled = chat.enabled;
     dt::client::BrowserStart(browser);
+    dt::client::ChatStart(chat, SendChatMessage);
 }
 
 }  // namespace
