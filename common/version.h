@@ -7,7 +7,7 @@
 
 namespace dt {
 
-constexpr const char* kVersion = "0.5.0";
+constexpr const char* kVersion = "0.6.0";
 
 // Compares dotted versions number by number ("0.10.0" is after "0.9.0"): < 0, 0 or > 0.
 inline int CompareVersions(const std::string& a, const std::string& b) {

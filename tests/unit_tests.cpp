@@ -57,6 +57,7 @@ static void TestSideChannel() {
 static void TestVersion() {
     CHECK(dt::CompareVersions("0.5.0", "0.5.0") == 0);
     CHECK(dt::CompareVersions("0.4.0", "0.5.0") < 0);
+    CHECK(dt::CompareVersions("0.6.0", "0.5.0") > 0);
     CHECK(dt::CompareVersions("0.10.0", "0.9.0") > 0);
     CHECK(dt::CompareVersions("1.0", "1.0.0") == 0);
     CHECK(dt::CompareVersions("0.5.1", "0.5") > 0);

@@ -39,7 +39,7 @@ On Linux, run it in [Docker](#docker), or under Wine directly with `deploy/linux
 
 `dtclient.log` in the game folder shows that the mod loaded. To update, copy the new `version.dll` over the old one. To uninstall, delete `version.dll` (and `dtclient.toml`). Steam's "verify files" and game updates leave the file alone, but a reinstall of the game deletes it: copy it again. On Steam Deck or Proton, add the launch option `WINEDLLOVERRIDES="version=n,b" %command%`.
 
-**Versions.** The server and the client mod share one version number (`common/version.h`) and are released together. A server lets in only `dtclient` of its own version. It turns any other client away, and the game shows why ("Removed from the server: this server needs dtclient 0.5.0 and you have 0.4.0. Update the client mod: ..."). Older clients show this too. The browser marks such a server "needs dtclient X" and refuses to join it.
+**Versions.** The server and the client mod share one version number (`common/version.h`) and are released together. A server lets in only `dtclient` of its own version. It turns any other client away, and the game shows why ("Removed from the server: this server needs dtclient 0.6.0 and you have 0.5.0. Update the client mod: ..."). Older clients show this too. The browser marks such a server "needs dtclient X" and refuses to join it.
 
 Mods are not supported. The server and every player run the plain game from Steam, on the same version. The game refuses a join when the player's game data differs from the host's ("your game data differs from the host's").
 
@@ -51,6 +51,8 @@ Mods are not supported. The server and every player run the plain game from Stea
 - **Copy ID** puts the server ID on the clipboard for the game's own Join box, or for friends.
 - `dtclient.toml`'s `[browser]` section changes the key (`key = "F8"`, say), the size, or turns the browser off.
 - Or launch the game with `+connect <server id>`. The server's console (`status`) and the web manager show its ID.
+
+**Chat.** On a dtserver, press **T** to type a message to everyone on the server, and **Enter** to send it. Messages show at the bottom left and fade after 12 seconds. The server's own messages and restart warnings show there too, after its `chat_prefix` ("Server" unless the owner changes it). `dtclient.toml`'s `[chat]` section changes the key or turns chat off. With chat off, the server's messages show as toasts instead.
 
 ## Docker
 
