@@ -84,8 +84,16 @@
   </section>
 
   <section id="tab-settings" class="tab">
+    <div class="clipboard-bar">
+      <div id="settings-subtabs" class="subtabs" role="tablist"></div>
+      <label class="inline autosave-toggle">
+        <input id="settings-autosave" type="checkbox">
+        <span>Auto-Save</span>
+      </label>
+    </div>
+    <div id="autosave-toast" class="autosave-toast" aria-live="polite"></div>
     <div id="settings-form"></div>
-    <div class="card">
+    <div class="card" id="settings-card-game">
       <h2 data-i18n="h_game_settings">Game settings</h2>
       <p class="note" id="game-path"></p>
       <div id="game-form"></div>

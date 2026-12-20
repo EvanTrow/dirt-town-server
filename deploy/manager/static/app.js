@@ -971,6 +971,90 @@ async function applySite() {
 let settings = null;
 const changed = new Map(); // id -> value
 const gameChanged = new Map();
+let activeSettingsGroup = localStorage.getItem("dt_settings_tab") || "server";
+let autoSaveTimer = null;
+let autoSaveToastTimer = null;
+let autoSaving = false;
+
+const SETTINGS_GROUPS = [
+  { id: "server",      label: "Server",           secs: ["server", "host", "steam"] },
+  { id: "perf",        label: "Render & Network", secs: ["render", "net"] },
+  { id: "messages",    label: "Auto-Messages",    secs: ["messages"] },
+  { id: "autorestart", label: "Auto-Restart",     secs: ["autorestart"] },
+  { id: "map",         label: "Map & Advanced",   secs: ["map", "autohost", "autosave"] },
+  { id: "game",        label: "Game",             secs: [] },
+];
+
+function isAutoSaveOn() {
+  return localStorage.getItem("dt_settings_autosave") === "1";
+}
+
+function setAutoSaveState(msg, autoHideMs = 0) {
+  const el = $("autosave-toast");
+  if (!el) return;
+  clearTimeout(autoSaveToastTimer);
+  if (!msg) {
+    el.classList.remove("show");
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle("err", msg.includes("Error"));
+  el.classList.add("show");
+  if (autoHideMs > 0) {
+    autoSaveToastTimer = setTimeout(() => el.classList.remove("show"), autoHideMs);
+  }
+}
+
+function applySettingsSubtab(groupId) {
+  activeSettingsGroup = groupId;
+  localStorage.setItem("dt_settings_tab", groupId);
+  const g = SETTINGS_GROUPS.find((x) => x.id === groupId) || SETTINGS_GROUPS[0];
+  document.querySelectorAll("#settings-subtabs .subtab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === g.id);
+    b.setAttribute("aria-selected", b.dataset.group === g.id ? "true" : "false");
+  });
+  document.querySelectorAll("#settings-form .card").forEach((c) => {
+    c.classList.toggle("hidden", !g.secs.includes(c.dataset.section));
+  });
+  const gameCard = $("settings-card-game");
+  if (gameCard) gameCard.classList.toggle("hidden", g.id !== "game");
+}
+
+function renderSettingsSubtabs() {
+  const bar = $("settings-subtabs");
+  if (!bar) return;
+  bar.replaceChildren(...SETTINGS_GROUPS.map((g) => {
+    const dirty = g.id === "game"
+      ? gameChanged.size > 0
+      : g.secs.some((s) => [...changed.keys()].some((k) => k.startsWith(s + ".")));
+    return h("button", {
+      type: "button",
+      class: "subtab" + (g.id === activeSettingsGroup ? " active" : "") + (dirty ? " dirty" : ""),
+      role: "tab",
+      "data-group": g.id,
+      onclick: () => applySettingsSubtab(g.id),
+    }, g.label, dirty ? h("span", { class: "dot" }, " ●") : "");
+  }));
+  const as = $("settings-autosave");
+  if (as) {
+    as.checked = isAutoSaveOn();
+    as.onchange = () => {
+      localStorage.setItem("dt_settings_autosave", as.checked ? "1" : "0");
+      setAutoSaveState("");
+      if (as.checked && (changed.size || gameChanged.size)) scheduleAutoSave();
+      updateSavebar();
+    };
+  }
+}
+
+function scheduleAutoSave() {
+  if (!isAutoSaveOn()) return;
+  clearTimeout(autoSaveTimer);
+  setAutoSaveState("Saving...");
+  autoSaveTimer = setTimeout(() => {
+    if (changed.size || gameChanged.size) saveSettings(true);
+  }, 1200);
+}
 
 function parseMsgEntry(raw) {
   const m = String(raw || "").match(/^(\d{1,4})\|\s*(.*)$/);
@@ -1065,7 +1149,7 @@ async function loadSettings() {
         h("span", { class: k.live ? "tag live" : "tag" }, tr(k.live ? "tag_live" : "tag_restart")),
         h("small", {}, `${k.section}.${k.key}`));
       const input = fieldInput(k.kind, k.kind === "secret" ? "" : orig, (v) => {
-        if (k.kind === "secret" ? v === "" : same(v, orig)) changed.delete(k.id); else changed.set(k.id, v);
+        if (k.kind === "secret" ? v === "" : same(v, settings.values[k.id])) changed.delete(k.id); else changed.set(k.id, v);
         label.style.color = changed.has(k.id) ? "var(--accent)" : "";
         updateSavebar();
       }, { min: k.min, max: k.max, id: k.id });
@@ -1073,7 +1157,7 @@ async function loadSettings() {
       wrap.append(input, k.help ? h("div", { class: "help" }, k.help) : "");
       return [label, wrap];
     });
-    return h("div", { class: "card" }, h("h2", {}, sectionTitle(sec, title)), h("div", { class: "fields" }, rows));
+    return h("div", { class: "card", "data-section": sec }, h("h2", {}, sectionTitle(sec, title)), h("div", { class: "fields" }, rows));
   });
   $("settings-form").replaceChildren(...cards);
 
@@ -1098,33 +1182,79 @@ async function loadSettings() {
     player.length ? h("details", {}, h("summary", {}, tr("player_side_sum")),
       h("div", { class: "fields" }, player.flatMap(gameRow))) : "");
   updateSavebar();
+  renderSettingsSubtabs();
+  applySettingsSubtab(activeSettingsGroup);
 }
 
 function updateSavebar() {
   const n = changed.size + gameChanged.size;
-  $("savebar").classList.toggle("hidden", n === 0);
+  $("savebar").classList.toggle("hidden", n === 0 || isAutoSaveOn());
   $("savebar-text").textContent = n === 1 ? tr("unsaved_1") : tr("unsaved_n", { n });
+  renderSettingsSubtabs();
+  if (n > 0 && isAutoSaveOn()) scheduleAutoSave();
 }
 
-async function saveSettings() {
+// Takes the edits out to send them, as if they were already saved, so one made while the save is
+// on its way (even one back to the old value) is compared with what the server is about to have.
+function takeEdits(edits, read, write) {
+  const sent = new Map(edits);
+  const before = new Map([...sent.keys()].map((k) => [k, read(k)]));
+  for (const [k, v] of sent) write(k, v);
+  edits.clear();
+  return {
+    values: Object.fromEntries(sent),
+    undo() {
+      for (const [k, v] of sent) {
+        const now = edits.has(k) ? edits.get(k) : v;
+        write(k, before.get(k));
+        if (same(now, before.get(k))) edits.delete(k); else edits.set(k, now);
+      }
+    },
+  };
+}
+
+async function saveSettings(isAuto = false) {
+  clearTimeout(autoSaveTimer);
+  if (isAuto && autoSaving) return scheduleAutoSave();
+  autoSaving = isAuto;
+  let taken = null;
   try {
     const parts = [];
     let restartNeeded = false;
     if (changed.size) {
-      const r = await api("/api/settings", { body: { values: Object.fromEntries(changed) } });
+      const values = settings.values;
+      if (isAuto) taken = takeEdits(changed, (k) => values[k], (k, v) => { values[k] = v; });
+      const r = await api("/api/settings", { body: { values: taken ? taken.values : Object.fromEntries(changed) } });
+      taken = null;
       if (r.live.length) parts.push(tr("saved_live", { list: r.live.map((x) => `${x.id} (${x.reply})`).join("; ") }));
       if (r.restart.length) { parts.push(tr("saved_restart", { list: r.restart.join(", ") })); restartNeeded = true; }
     }
     if (gameChanged.size) {
-      const r = await api("/api/game-settings", { body: { values: Object.fromEntries(gameChanged) } });
+      const game = new Map(settings.game.values.map((s) => [s.key, s]));
+      if (isAuto) taken = takeEdits(gameChanged, (k) => game.get(k).value, (k, v) => { game.get(k).value = v; });
+      const r = await api("/api/game-settings", { body: { values: taken ? taken.values : Object.fromEntries(gameChanged) } });
+      taken = null;
       parts.push(tr("saved_game", { next: r.restart ? tr("saved_game_next") : "" }));
       restartNeeded ||= r.restart;
+    }
+    if (isAuto) {
+      autoSaving = false;
+      updateSavebar();
+      setAutoSaveState(restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓", 4000);
+      refresh();
+      return;
     }
     const btn = restartNeeded && isUp() ? h("button", { class: "small", onclick: () => serverAction("restart") }, tr("restart_now")) : null;
     banner(tr("saved_prefix", { parts: parts.join(" ") }), "ok", btn);
     loadSettings();
     refresh();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    if (taken) taken.undo();
+    if (isAuto) setAutoSaveState("Error!", 4000);
+    fail(e);
+  } finally {
+    if (isAuto) autoSaving = false;
+  }
 }
 
 // ---- saves --------------------------------------------------------------------------------------
@@ -1560,7 +1690,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if ($("site-custom").value.trim()) for (const r of document.querySelectorAll("input[name=site]")) r.checked = false;
     renderSaves("");
   };
-  $("settings-save").onclick = saveSettings;
+  $("settings-save").onclick = () => saveSettings();
   $("settings-revert").onclick = loadSettings;
   $("upload-form").onsubmit = upload;
   $("mod-upload-form").onsubmit = uploadMod;
