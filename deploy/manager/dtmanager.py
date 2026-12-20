@@ -173,6 +173,10 @@ SCHEMA = [
       "24-hour local server time, e.g. 04:00."),
     K("autorestart", "warn_minutes", "int", 15, "Warning before restart (min)",
       "In-game warnings sent before the scheduled restart (e.g. 15, 5 and 1 min).", lo=1, hi=60),
+    K("autorestart", "warn_message", "str", "Scheduled server restart in {min} min", "Warning message",
+      "Text sent to players before the restart. Use {min} for the remaining minutes."),
+    K("autorestart", "restart_reason", "str", "Scheduled server restart", "Restart reason",
+      "Shown during the final 30 s countdown and reconnect notice."),
 ]
 SCHEMA_BY_ID = {k["id"]: k for k in SCHEMA}
 SECTIONS = {
@@ -660,6 +664,8 @@ class Supervisor:
             if not (0 <= th <= 23 and 0 <= tm <= 59):
                 return
             warn_min = max(1, min(60, int(cfg_get(cfg, "autorestart.warn_minutes") or 15)))
+            warn_tpl = str(cfg_get(cfg, "autorestart.warn_message") or "Scheduled server restart in {min} min").strip()
+            restart_reason = str(cfg_get(cfg, "autorestart.restart_reason") or "Scheduled server restart").strip()
         except Exception:
             return
         with self.lock:
@@ -679,7 +685,7 @@ class Supervisor:
             self._ar_done_date = today
             log(f"scheduled auto-restart at {th:02d}:{tm:02d}")
             try:
-                self.with_server_stopped("scheduled restart", lambda: None, True, 30, "Scheduled server restart")
+                self.with_server_stopped("scheduled restart", lambda: None, True, 30, restart_reason)
             except Busy:
                 pass
             return
@@ -687,12 +693,13 @@ class Supervisor:
         for wm in warn_points:
             if diff == wm and (today, wm) not in self._ar_warned:
                 self._ar_warned.add((today, wm))
+                msg = warn_tpl.replace("{min}", str(wm))
                 try:
                     if port:
-                        console_call(port, pw, f"say Scheduled server restart in {wm} min", timeout=5.0)
+                        console_call(port, pw, f"say {msg}", timeout=5.0)
                 except Exception:
                     pass
-                log(f"auto-restart warning: {wm} min remaining")
+                log(f"auto-restart warning: {msg}")
 
     def _ready(self) -> bool:
         """The shim refuses to start without a public IPv4 address: wait for one instead."""

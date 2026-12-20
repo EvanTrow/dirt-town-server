@@ -120,3 +120,5 @@ list = [
 enabled = false
 time = "04:00"
 warn_minutes = 15
+warn_message = "Scheduled server restart in {min} min"
+restart_reason = "Scheduled server restart"
