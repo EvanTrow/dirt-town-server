@@ -703,17 +703,17 @@ class Supervisor:
             if self.proc is None or self.proc.poll() is not None or self.job is not None:
                 return
             port, pw = self.console_cfg
-        now = time.localtime()
-        today = time.strftime("%Y-%m-%d", now)
+        ts = time.time()
+        now = time.localtime(ts)
         now_m = now.tm_hour * 60 + now.tm_min
         for tgt_m in targets:
-            diff = tgt_m - now_m
-            if diff < 0:
-                continue
+            # Counted round midnight, so a restart just after it is warned of the evening before.
+            diff = (tgt_m - now_m) % 1440
+            day = time.strftime("%Y-%m-%d", time.localtime(ts + diff * 60))  # the restart's own date
             if diff == 0:
-                if (today, tgt_m) in self._ar_done_slots:
+                if (day, tgt_m) in self._ar_done_slots:
                     continue
-                self._ar_done_slots.add((today, tgt_m))
+                self._ar_done_slots.add((day, tgt_m))
                 log(f"scheduled auto-restart at {tgt_m // 60:02d}:{tgt_m % 60:02d}")
                 try:
                     self.with_server_stopped("scheduled restart", lambda: None, True, 30, restart_reason)
@@ -721,8 +721,8 @@ class Supervisor:
                     pass
                 return
             for wm in warn_points:
-                if diff == wm and (today, tgt_m, wm) not in self._ar_warned:
-                    self._ar_warned.add((today, tgt_m, wm))
+                if diff == wm and (day, tgt_m, wm) not in self._ar_warned:
+                    self._ar_warned.add((day, tgt_m, wm))
                     msg = warn_tpl.replace("{min}", str(wm))
                     try:
                         if port:

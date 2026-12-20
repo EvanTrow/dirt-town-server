@@ -974,6 +974,7 @@ const gameChanged = new Map();
 let activeSettingsGroup = localStorage.getItem("dt_settings_tab") || "server";
 let autoSaveTimer = null;
 let autoSaveToastTimer = null;
+let autoSaving = false;
 
 const SETTINGS_GROUPS = [
   { id: "server",      label: "Server",           secs: ["server", "host", "steam"] },
@@ -1148,7 +1149,7 @@ async function loadSettings() {
         h("span", { class: k.live ? "tag live" : "tag" }, tr(k.live ? "tag_live" : "tag_restart")),
         h("small", {}, `${k.section}.${k.key}`));
       const input = fieldInput(k.kind, k.kind === "secret" ? "" : orig, (v) => {
-        if (k.kind === "secret" ? v === "" : same(v, orig)) changed.delete(k.id); else changed.set(k.id, v);
+        if (k.kind === "secret" ? v === "" : same(v, settings.values[k.id])) changed.delete(k.id); else changed.set(k.id, v);
         label.style.color = changed.has(k.id) ? "var(--accent)" : "";
         updateSavebar();
       }, { min: k.min, max: k.max, id: k.id });
@@ -1193,32 +1194,51 @@ function updateSavebar() {
   if (n > 0 && isAutoSaveOn()) scheduleAutoSave();
 }
 
+// Takes the edits out to send them, as if they were already saved, so one made while the save is
+// on its way (even one back to the old value) is compared with what the server is about to have.
+function takeEdits(edits, read, write) {
+  const sent = new Map(edits);
+  const before = new Map([...sent.keys()].map((k) => [k, read(k)]));
+  for (const [k, v] of sent) write(k, v);
+  edits.clear();
+  return {
+    values: Object.fromEntries(sent),
+    undo() {
+      for (const [k, v] of sent) {
+        const now = edits.has(k) ? edits.get(k) : v;
+        write(k, before.get(k));
+        if (same(now, before.get(k))) edits.delete(k); else edits.set(k, now);
+      }
+    },
+  };
+}
+
 async function saveSettings(isAuto = false) {
   clearTimeout(autoSaveTimer);
+  if (isAuto && autoSaving) return scheduleAutoSave();
+  autoSaving = isAuto;
+  let taken = null;
   try {
     const parts = [];
     let restartNeeded = false;
     if (changed.size) {
-      const r = await api("/api/settings", { body: { values: Object.fromEntries(changed) } });
+      const values = settings.values;
+      if (isAuto) taken = takeEdits(changed, (k) => values[k], (k, v) => { values[k] = v; });
+      const r = await api("/api/settings", { body: { values: taken ? taken.values : Object.fromEntries(changed) } });
+      taken = null;
       if (r.live.length) parts.push(tr("saved_live", { list: r.live.map((x) => `${x.id} (${x.reply})`).join("; ") }));
       if (r.restart.length) { parts.push(tr("saved_restart", { list: r.restart.join(", ") })); restartNeeded = true; }
-      if (isAuto && settings) {
-        for (const [k, v] of changed.entries()) settings.values[k] = v;
-        changed.clear();
-      }
     }
     if (gameChanged.size) {
-      const r = await api("/api/game-settings", { body: { values: Object.fromEntries(gameChanged) } });
+      const game = new Map(settings.game.values.map((s) => [s.key, s]));
+      if (isAuto) taken = takeEdits(gameChanged, (k) => game.get(k).value, (k, v) => { game.get(k).value = v; });
+      const r = await api("/api/game-settings", { body: { values: taken ? taken.values : Object.fromEntries(gameChanged) } });
+      taken = null;
       parts.push(tr("saved_game", { next: r.restart ? tr("saved_game_next") : "" }));
       restartNeeded ||= r.restart;
-      if (isAuto && settings && settings.game) {
-        for (const s of settings.game.values) {
-          if (gameChanged.has(s.key)) s.value = gameChanged.get(s.key);
-        }
-        gameChanged.clear();
-      }
     }
     if (isAuto) {
+      autoSaving = false;
       updateSavebar();
       setAutoSaveState(restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓", 4000);
       refresh();
@@ -1229,8 +1249,11 @@ async function saveSettings(isAuto = false) {
     loadSettings();
     refresh();
   } catch (e) {
+    if (taken) taken.undo();
     if (isAuto) setAutoSaveState("Error!", 4000);
     fail(e);
+  } finally {
+    if (isAuto) autoSaving = false;
   }
 }
 
@@ -1667,7 +1690,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if ($("site-custom").value.trim()) for (const r of document.querySelectorAll("input[name=site]")) r.checked = false;
     renderSaves("");
   };
-  $("settings-save").onclick = saveSettings;
+  $("settings-save").onclick = () => saveSettings();
   $("settings-revert").onclick = loadSettings;
   $("upload-form").onsubmit = upload;
   $("mod-upload-form").onsubmit = uploadMod;
