@@ -26,9 +26,11 @@ using HSteamNetPollGroup = uint32;
 using SteamNetworkingMicroseconds = int64;
 using AppId_t = uint32;
 using PublishedFileId_t = uint64;
+using UGCQueryHandle_t = uint64;
 using UGCUpdateHandle_t = uint64;
 
 constexpr SteamAPICall_t k_uAPICallInvalid = 0;
+constexpr UGCQueryHandle_t k_UGCQueryHandleInvalid = 0xffffffffffffffffULL;
 constexpr HSteamNetConnection k_HSteamNetConnection_Invalid = 0;
 constexpr HSteamListenSocket k_HSteamListenSocket_Invalid = 0;
 
@@ -76,6 +78,7 @@ enum ESteamNetworkingConfigValue : int32 {
     k_ESteamNetworkingConfig_SendBufferSize = 9,
     k_ESteamNetworkingConfig_SendRateMin = 10,
     k_ESteamNetworkingConfig_SendRateMax = 11,
+    k_ESteamNetworkingConfig_NagleTime = 12,
     k_ESteamNetworkingConfig_IP_AllowWithoutAuth = 23,
     k_ESteamNetworkingConfig_TimeoutInitial = 24,
     k_ESteamNetworkingConfig_TimeoutConnected = 25,

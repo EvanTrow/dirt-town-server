@@ -226,6 +226,26 @@ DT_EXPORT bool SteamAPI_ISteamApps_GetCurrentBetaName(void*, char* name, int cb)
     return true;
 }
 DT_EXPORT int SteamAPI_ISteamApps_GetAppBuildId(void*) { return srv::Cfg().buildId; }
+DT_EXPORT bool SteamAPI_ISteamApps_BIsSubscribedApp(void*, AppId_t appId) { return appId == srv::Cfg().appId; }
+DT_EXPORT bool SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing(void*) { return false; }
+DT_EXPORT uint32 SteamAPI_ISteamApps_GetAppInstallDir(void*, AppId_t, char* folder, uint32 cb) {
+    if (!folder || cb == 0) return 0;
+    char exePath[MAX_PATH]{};
+    DWORD n = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        folder[0] = '\0';
+        return 0;
+    }
+    char* slash = std::strrchr(exePath, '\\');
+    if (slash) *slash = '\0';
+    size_t len = std::strlen(exePath);
+    if (len + 1 > cb) {
+        folder[0] = '\0';
+        return 0;
+    }
+    std::memcpy(folder, exePath, len + 1);
+    return static_cast<uint32>(len + 1);
+}
 
 // ---- matchmaking: one in-memory lobby per CreateLobby ---------------------------------------
 
@@ -340,14 +360,49 @@ DT_EXPORT UGCUpdateHandle_t SteamAPI_ISteamUGC_StartItemUpdate(void*, AppId_t, P
 DT_EXPORT bool SteamAPI_ISteamUGC_SetItemTitle(void*, UGCUpdateHandle_t, const char*) { return false; }
 DT_EXPORT bool SteamAPI_ISteamUGC_SetItemDescription(void*, UGCUpdateHandle_t, const char*) { return false; }
 DT_EXPORT bool SteamAPI_ISteamUGC_SetItemVisibility(void*, UGCUpdateHandle_t, int) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_SetItemTags(void*, UGCUpdateHandle_t, const void*, bool) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_RemoveItemKeyValueTags(void*, UGCUpdateHandle_t, const char*) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_AddItemKeyValueTag(void*, UGCUpdateHandle_t, const char*, const char*) {
+    return false;
+}
 DT_EXPORT bool SteamAPI_ISteamUGC_SetItemContent(void*, UGCUpdateHandle_t, const char*) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_SetItemPreview(void*, UGCUpdateHandle_t, const char*) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_AddItemPreviewFile(void*, UGCUpdateHandle_t, const char*, int) { return false; }
 DT_EXPORT SteamAPICall_t SteamAPI_ISteamUGC_SubmitItemUpdate(void*, UGCUpdateHandle_t, const char*) {
     return k_uAPICallInvalid;
 }
+DT_EXPORT UGCQueryHandle_t SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage(void*, int, int, AppId_t, AppId_t, uint32) {
+    return k_UGCQueryHandleInvalid;
+}
+DT_EXPORT UGCQueryHandle_t SteamAPI_ISteamUGC_CreateQueryUGCDetailsRequest(void*, PublishedFileId_t*, uint32) {
+    return k_UGCQueryHandleInvalid;
+}
+DT_EXPORT SteamAPICall_t SteamAPI_ISteamUGC_SendQueryUGCRequest(void*, UGCQueryHandle_t) {
+    return k_uAPICallInvalid;
+}
+DT_EXPORT bool SteamAPI_ISteamUGC_GetQueryUGCResult(void*, UGCQueryHandle_t, uint32, void*) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_GetQueryFirstUGCKeyValueTag(void*, UGCQueryHandle_t, uint32, const char*, char* val,
+                                                              uint32 cb) {
+    if (val && cb > 0) val[0] = '\0';
+    return false;
+}
+DT_EXPORT bool SteamAPI_ISteamUGC_SetReturnKeyValueTags(void*, UGCQueryHandle_t, bool) { return false; }
+DT_EXPORT bool SteamAPI_ISteamUGC_AddRequiredKeyValueTag(void*, UGCQueryHandle_t, const char*, const char*) {
+    return false;
+}
+DT_EXPORT bool SteamAPI_ISteamUGC_ReleaseQueryUGCRequest(void*, UGCQueryHandle_t) { return true; }
 DT_EXPORT uint32 SteamAPI_ISteamUGC_GetNumSubscribedItems(void*, bool) { return 0; }
 DT_EXPORT uint32 SteamAPI_ISteamUGC_GetSubscribedItems(void*, PublishedFileId_t*, uint32, bool) { return 0; }
 DT_EXPORT uint32 SteamAPI_ISteamUGC_GetItemState(void*, PublishedFileId_t) { return 0; }
 DT_EXPORT bool SteamAPI_ISteamUGC_GetItemInstallInfo(void*, PublishedFileId_t, uint64*, char*, uint32, uint32*) {
     return false;
 }
+DT_EXPORT bool SteamAPI_ISteamUGC_GetItemDownloadInfo(void*, PublishedFileId_t, uint64* dl, uint64* total) {
+    if (dl) *dl = 0;
+    if (total) *total = 0;
+    return false;
+}
 DT_EXPORT bool SteamAPI_ISteamUGC_DownloadItem(void*, PublishedFileId_t, bool) { return false; }
+DT_EXPORT SteamAPICall_t SteamAPI_ISteamUGC_AddDependency(void*, PublishedFileId_t, PublishedFileId_t) {
+    return k_uAPICallInvalid;
+}
