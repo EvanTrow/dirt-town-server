@@ -18,8 +18,8 @@ services:
       # Host and container ports must match: the port is part of the server ID players join with.
       - "${DT_GAME_PORT:-27015}:${DT_GAME_PORT:-27015}/udp"
       - "${DT_INFO_PORT:-27016}:${DT_INFO_PORT:-27016}/udp"
-      # The web manager: plain HTTP with no password. Publish it only to a proxy that adds one
-      # (DT_WEB_BIND).
+      # The web manager: plain HTTP, with no login until you set one (README, "Signing in to the
+      # page"). For access from outside, publish it only to a proxy with TLS (DT_WEB_BIND).
       - "${DT_WEB_BIND:-0.0.0.0}:${DT_WEB_PORT:-8080}:8080/tcp"
       # The site map: a read-only 3D page of the site, safe to publish to players.
       - "${DT_MAP_BIND:-0.0.0.0}:${DT_MAP_PORT:-8090}:8090/tcp"
@@ -33,4 +33,5 @@ services:
       DTCTL_PASSWORD: "${DTCTL_PASSWORD:-}"
       DT_WEB_USER: "${DT_WEB_USER:-admin}"
       DT_WEB_PASS: "${DT_WEB_PASS:-}"
+      DT_WEB_TRUSTED_PROXIES: "${DT_WEB_TRUSTED_PROXIES:-}"
       LP_NUM_THREADS: "${LP_NUM_THREADS:-8}"

@@ -223,22 +223,6 @@
     </div>
   </form>
 </dialog>
-<div id="setup-screen" class="login-screen hidden">
-  <form id="setup-form" class="card login-card" autocomplete="off">
-    <h2 data-i18n="setup_title">Initial setup</h2>
-    <p class="note" id="setup-note" data-i18n="setup_note">Create the first Admin account to unlock the server panel. Setup is only allowed locally on the server.</p>
-    <p id="setup-remote" class="login-err hidden" data-i18n="setup_remote">For security, please open this page directly on the server (http://127.0.0.1:8080/) to create the first Admin account.</p>
-    <p id="setup-err" class="login-err hidden"></p>
-    <div id="setup-fields">
-      <label class="login-field"><span data-i18n="user_ph">Username</span><input id="setup-user" required minlength="2" maxlength="32" autocomplete="username"></label>
-      <label class="login-field"><span data-i18n="pass_ph">Password (min. 8 chars)</span><input id="setup-pass" type="password" required minlength="8" autocomplete="new-password"></label>
-      <label class="login-field"><span data-i18n="pass2_label">Confirm password</span><input id="setup-pass2" type="password" required minlength="8" autocomplete="new-password"></label>
-      <div class="row end">
-        <button class="primary" data-i18n="btn_setup">Create Admin</button>
-      </div>
-    </div>
-  </form>
-</div>
 <div id="login-screen" class="login-screen hidden">
   <form id="login-form" class="card login-card" autocomplete="on">
     <h2 data-i18n="login_title">Sign in</h2>

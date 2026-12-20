@@ -89,7 +89,7 @@ ENV LP_NUM_THREADS=8 \
 
 VOLUME ["/opt/dtserver/game"]
 EXPOSE 27015/udp 27016/udp
-# The web manager (plain HTTP, no password). Publish it only to a reverse proxy that adds one.
+# The web manager (plain HTTP, no login until one is set). Publish it only to a reverse proxy with TLS.
 EXPOSE 8080/tcp
 # The site map (read-only, no controls): it can be published to players.
 EXPOSE 8090/tcp

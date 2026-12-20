@@ -108,8 +108,15 @@ docker compose stop                 # warns players, kicks them, closes the game
 - **Settings:** every `dtserver.toml` key with its help text, written back with its comments kept (the previous file stays as `dtserver.toml.prev`). `motd`, `player_cap` and `hide_server` apply at once through the console; the rest at the next restart, which the page offers. Below them, the game's own `settings.machine.toml` (`tick_hz` and the rest); those wait for the next start.
 - **Saves:** download, upload, remove (moved to the backups) and restore backups. Changes to a save the game has open happen with the server stopped, because the game writes its save as it closes; the page restarts it for them.
 - **Bans, Console, Logs:** the ban list (from the console, or `bans.txt` while stopped), any console command, and `dtserver.log`, the game's run log or the process output.
+- **Users:** accounts for the page. An admin can do everything; a moderator sees the Overview, Bans, Console and Logs tabs, can start, stop and restart the server, and can use the console's `say`, `kick`, `ban`, `unban` and `map`.
 
-The page has no password and serves plain HTTP: anyone who reaches port 8080 controls the server. Put a reverse proxy with a password and TLS in front (nginx with `auth_basic`, say), publish 8080 only to that proxy (`DT_WEB_BIND`), and raise the proxy's upload limit for save uploads (nginx: `client_max_body_size 64m;`, since its default 1 MB is smaller than a save). Changes need an `X-DT` header, which other sites' pages cannot send. `DT_WEB=0` runs the server without the manager, as before.
+**Signing in to the page:** until you set a login it has none, and anyone who reaches port 8080 controls the server. Any of these adds one:
+
+- **An account** on the Users tab. The first is always an admin, and turns the sign-in page on. Accounts are kept in `dtusers.json` in the game folder. If every password is lost, delete that file to start again.
+- **`DT_WEB_PASS`** (and `DT_WEB_USER`, `admin` by default) in `.env`: one login, which the browser asks for.
+- **A reverse proxy** that asks for a password (nginx with `auth_basic`, say).
+
+After 5 wrong logins in 15 minutes, an address has to wait. Behind a proxy on another machine or in another container, set `DT_WEB_TRUSTED_PROXIES` to the proxy's address, or all visitors count as one. The page serves plain HTTP, so from outside your LAN always put a proxy with TLS in front, publish 8080 only to that proxy (`DT_WEB_BIND`), and raise the proxy's upload limit for save uploads (nginx: `client_max_body_size 64m;`, since its default 1 MB is smaller than a save). Changes need an `X-DT` header, which other sites' pages cannot send. `DT_WEB=0` runs the server without the manager, as before.
 
 **How it runs:**
 

@@ -172,9 +172,9 @@ Unraid has no `docker compose` unless the Compose Manager plugin is installed, s
    docker exec dtserver dtctl status
    ```
 
-   With a GPU, add `--device /dev/dri` (or the NVIDIA options) and `-e DT_REQUIRE_GPU=1`. Then open `http://<unraid>:8080/`. The page has no password: put it behind a reverse proxy that asks for one (Nginx Proxy Manager's access list, or `auth_basic`), with `client_max_body_size 64m;` so save uploads fit.
+   With a GPU, add `--device /dev/dri` (or the NVIDIA options) and `-e DT_REQUIRE_GPU=1`. Then open `http://<unraid>:8080/`. The page has no login until you set one: add a user on its Users tab, set `-e DT_WEB_PASS=…`, or put it behind a reverse proxy that asks for a password (Nginx Proxy Manager's access list, or `auth_basic`). Give a proxy `client_max_body_size 64m;` so save uploads fit.
 
-6. **Forward the ports.** On the router, forward UDP 27015 and 27016 to the Unraid host, and set `public_ip` to the WAN address. Cloudflare tunnels and reverse proxies carry no game UDP. Never forward 8080: the web page is plain HTTP with no password.
+6. **Forward the ports.** On the router, forward UDP 27015 and 27016 to the Unraid host, and set `public_ip` to the WAN address. Cloudflare tunnels and reverse proxies carry no game UDP. Never forward 8080: the web page is plain HTTP, so a password sent to it can be read on the way.
 7. **Check the space.** The image is a few GB, so check the free space in `docker.img` (Settings → Docker) first.
 8. **Moving a server that ran with VNC and `[autohost]`** (done on the live server on 2026-12-06):
    - Back up `dtserver.toml`, `dist/` and the data folder's `saves/`.
