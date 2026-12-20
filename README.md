@@ -204,3 +204,7 @@ Outputs in `build\`:
 ## Ownership
 
 Run the server from a copy you own, and never distribute the game's files. The shim replaces Steam only on the server. Every player still runs the game from Steam.
+
+## License
+
+This project's own code is licensed under the GNU General Public License, version 3 ([LICENSE](LICENSE)). The bundled fonts ([client/fonts/LICENSES.md](client/fonts/LICENSES.md)), three.js ([its license](deploy/manager/static/map/vendor/three/LICENSE)) and GameNetworkingSockets (BSD-3-Clause) keep their own licenses. The license does not cover Dirt Town or its files.
