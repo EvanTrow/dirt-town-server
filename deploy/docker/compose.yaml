@@ -35,3 +35,5 @@ services:
       DT_WEB_PASS: "${DT_WEB_PASS:-}"
       DT_WEB_TRUSTED_PROXIES: "${DT_WEB_TRUSTED_PROXIES:-}"
       LP_NUM_THREADS: "${LP_NUM_THREADS:-8}"
+      # The time zone for the web manager's scheduled restarts. UTC unless set.
+      TZ: "${TZ:-UTC}"
