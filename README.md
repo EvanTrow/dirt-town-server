@@ -6,10 +6,17 @@ An always-on Dirt Town server. No player has to host, so the session doesn't end
 
 The server is the real game, running as host with a replacement `steam_api64.dll` (**dtserver**) that runs it without Steam, without a screen and without a GPU, and takes players over plain UDP. A web page (**dtmanager**) runs it and changes its site and settings. Players install a small mod (**dtclient**, a `version.dll` in their game folder) and join from the server browser the mod draws in the game (**F7**), or by server ID. Links between players still use Steam.
 
-## What's new in the T26 Fork (`v0.5.0-t26.5`)
+## What's new in the T26 Fork (`v0.5.0-t26.6`)
 
 - **Current Steam Build Support:** Verified for Dirt Town `staging3` Build **`27535554`** (`player_cap`, `hide_server`, `offscreen`, `frame_interval`, `peer_sale`, `kPumpSig`, and Vehicle Switcher `EnterMachine v2` for the new `{ptr, count}` machine array layout). *(Note: optional `crew` sale-split and `dtmap` `kStowHeadSig` are temporarily auto-disabled on Build `27535554` while being adapted to the new `{ptr, count}` layout.)*
+- **In-Game Multiplayer Chat (`dtclient` + `dtserver`):**
+  - Lightweight Win32 Dirt-Town-paper chat overlay over the game (press **`T`** to type, **`Enter`** to send, **`Esc`** to cancel; passive click-through feed auto-hides after 12 s).
+  - Clean separation: MOTD & join/kick notices stay in the top-center toast, while player chat & server announcements (`say`, auto-messages, restart warnings) appear in the chat feed with a configurable `[server] chat_prefix` (default `Server`).
+- **Auto-Messages & Scheduled Auto-Restart:**
+  - **`[messages]` Auto-Messages:** Periodic announcements (only while players are online) with optional **random order** (`random = true`), per-message minute timers (`180|Take a break!`), and an interactive `+ Add message` / minutes editor in the Webpanel.
+  - **`[autorestart]` Scheduled Restarts:** Single or multiple daily 24h restart times (`04:00` or `0, 6, 12, 18`) in `dtmanager.py` with configurable warning schedule (`15, 5, 1`), custom warning message (`{min}` placeholder), and clean 30 s shutdown/save/restart.
 - **Webpanel (`dtmanager.py`) Upgrades:**
+  - **Dirt Town Clipboard Design:** Unified wooden clipboard frame with riveted metallic clamp & wire bail across all tabs, Settings organized into **7 register sub-tabs**, and an optional **Auto-Save** toggle with slide-in/slide-out toast feedback.
   - Bilingual **EN / DE** interface (English default) with synchronized language toggle on the 3D Map.
   - **User Management & Security:** `dtusers.json` with PBKDF2-SHA256 (260k iterations + salt), `admin` / `mod` roles, `HttpOnly` session cookies, IP rate-limiting, honeypot field, and **first-run local-only admin setup lock** (`127.0.0.1`).
   - **Mod Manager:** Enable/disable (`mods/` ↔ `mods_disabled/`), bulk actions, and Zip-Slip-safe `.zip` upload (up to 256 MB) with automatic duplicate cleanup.
@@ -19,7 +26,7 @@ The server is the real game, running as host with a replacement `steam_api64.dll
 - **Client Mod (`dtclient` / `version.dll`) Upgrades:**
   - **In-Game Vehicle Switcher:** Cycle through your own & free unseated vehicles in both Singleplayer and Multiplayer using **`Numpad+`** / **`Numpad-`** (configurable via `[switcher]` in `dtclient.toml`), while protecting vehicles owned by other players.
   - **Flicker-free double-buffered toasts** and **`check-client.bat`** helper script to verify `version.dll`, latest GitHub release & `dtclient.log`.
-- **Networking & Server Operations:** Optional `[net]` GNS transport tuning (`send_rate_min`, `send_rate_max`, `send_buffer_size`, `nagle_time_us`), whitelist & CIDR bans, idle FPS power-save mode (`idle_fps`), auto-waiting Admin Console (`console.ps1 -WaitForServer`), and `mods_disabled`-aware `sync-mods.ps1`.
+- **Networking & Server Operations:** Optional `[net]` GNS transport tuning (`send_rate_min`, `send_rate_max`, `send_buffer_size`, `nagle_time_us`), whitelist & CIDR bans, idle FPS power-save mode (`idle_fps`), auto-waiting Admin Console (`console.ps1 -WaitForServer` with `reconnect`), folder-scoped `stop-server.bat`, and Steam-Workshop-first `sync-mods.ps1 -Auto`.
 
 - The plan is in [PLAN.md](PLAN.md).
 - The review of that plan, and what changed because of it, is in [docs/plan-review.md](docs/plan-review.md).
