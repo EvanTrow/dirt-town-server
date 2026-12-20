@@ -70,6 +70,8 @@ bool LoadConfig(std::string* error) {
     c.playerCap = int(s.GetInt("player_cap", c.playerCap));
     c.hideServer = s.GetBool("hide_server", c.hideServer);
     c.banFile = s.GetString("ban_file", c.banFile);
+    c.whitelistEnabled = s.GetBool("whitelist", c.whitelistEnabled);
+    c.whitelistFile = s.GetString("whitelist_file", c.whitelistFile);
     c.logFile = s.GetString("log_file", c.logFile);
     c.logMaxMb = int(s.GetInt("log_max_mb", c.logMaxMb));
     c.gnsDll = s.GetString("gns_dll", c.gnsDll);
@@ -86,6 +88,10 @@ bool LoadConfig(std::string* error) {
     c.mapAddressOnlyPlayers = n.GetBool("map_address_only_players", c.mapAddressOnlyPlayers);
     c.connectTimeoutMs = int(n.GetInt("connect_timeout_ms", c.connectTimeoutMs));
     c.connectedTimeoutMs = int(n.GetInt("connected_timeout_ms", c.connectedTimeoutMs));
+    c.sendRateMin = std::max(0, int(n.GetInt("send_rate_min", c.sendRateMin)));
+    c.sendRateMax = std::max(0, int(n.GetInt("send_rate_max", c.sendRateMax)));
+    c.sendBufferSize = std::max(0, int(n.GetInt("send_buffer_size", c.sendBufferSize)));
+    c.nagleTimeUs = std::clamp(int(n.GetInt("nagle_time_us", c.nagleTimeUs)), -1, 100000);
 
     const auto& a = doc->Get("autohost");
     c.autohost = a.GetBool("enabled", c.autohost);
@@ -105,6 +111,7 @@ bool LoadConfig(std::string* error) {
     c.offscreen = r.GetBool("offscreen", c.offscreen);
     c.draw = r.GetBool("draw", c.draw);
     c.maxFps = int(r.GetInt("max_fps", c.maxFps));
+    c.idleFps = int(r.GetInt("idle_fps", c.idleFps));
     c.lowSettings = r.GetBool("low_settings", c.lowSettings);
 
     const auto& mp = doc->Get("map");
