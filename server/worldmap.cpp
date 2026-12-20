@@ -55,17 +55,17 @@ struct MapField {
     const char* name;
     std::uintptr_t* value;
     unsigned parts;  // what needs it
-    Locator locs[2];
+    Locator locs[3];
 };
 constexpr int kWrittenForBuild = 27184849;
 
 
 // The walker visibility pass 0x140c8ddb0 reads the machines vector; its offset is taken from the
 // pass's first instructions. The pass is found from its one call, in the per-tick figure pass:
-//   cmp byte [rsi+0x157ea],0; jne +8; mov rcx,rsi; call <..>; mov rcx,rsi; call <visibility>; test r15b,r15b
+// Build 27366926 at 0x140cff5d7: cmp byte [r13+0x15caa],0; jne +8; mov rcx,r13; call <..>; mov rcx,r13; call <visibility>; test r15b,r15b
 constexpr const char* kStowCallSig =
-    "80 BE ?? ?? ?? ?? 00 75 08 48 89 F1 E8 ?? ?? ?? ?? 48 89 F1 E8 ?? ?? ?? ?? 45 84 FF";
-constexpr int kStowCallOffset = 20;
+    "41 80 BD ?? ?? ?? ?? 00 75 08 4C 89 E9 E8 ?? ?? ?? ?? 4C 89 E9 E8 ?? ?? ?? ?? 45 84 FF";
+constexpr int kStowCallOffset = 21;
 // The visibility pass opens with: mov rbp,[rcx+machines_end]; mov rdx,[rcx+machines_begin]
 constexpr const char* kStowHeadSig = "48 8B A9 ?? ?? ?? ?? 48 8B 91 ?? ?? ?? ??";
 
@@ -83,9 +83,9 @@ constexpr const char* kStowHeadSig = "48 8B A9 ?? ?? ?? ?? 48 8B 91 ?? ?? ?? ??"
 // play frame's call into it is the one that loads the session from a frame of 64 KB or more:
 //   mov rcx,[rsp+session]; mov rdx,<G>; call <pump>   (matches once in builds 27140130 and 27184849)
 // The call site's signature below is the fallback.
-constexpr const char* kPumpSig = "C5 78 11 9C 24 ?? ?? 00 00 48 89 CE 49 89 D6 80 B9 ?? ?? 00 00 00 74";
+constexpr const char* kPumpSig = "C5 78 11 9C 24 ?? ?? 00 00 48 89 ?? ?? 89 ?? 80 B9 ?? ?? 00 00 00 74";
 constexpr const char* kPumpCallSig =
-    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? 04 00 48 89 DA E8 ?? ?? ?? ?? E9";
+    "E9 ?? ?? ?? ?? 48 8B 8C 24 ?? ?? ?? 00 4C 89 ?? E8 ?? ?? ?? ?? E9";
 constexpr int kPumpCallOffset = 16;
 // The pump opens with mov rsi,rcx ... mov rdx,[rsi+players_begin] ... cmp rdx,[rsi+players_end]
 
@@ -891,7 +891,7 @@ void StartGround(std::uintptr_t game) {
     }
     double want = std::max(0.25, Cfg().mapGroundCellM);
     p.step = std::max<std::uint32_t>(1, std::uint32_t(std::lround(want / p.g.cell)));
-    while (std::uint64_t((p.g.w + p.step - 1) / p.step) * ((p.g.h + p.step - 1) / p.step) > 400000) ++p.step;
+    while (std::uint64_t((p.g.w + p.step - 1) / p.step) * ((p.g.h + p.step - 1) / p.step) > 1200000) ++p.step;
     p.w = (p.g.w + p.step - 1) / p.step;
     p.h = (p.g.h + p.step - 1) / p.step;
     p.y.assign(std::size_t(p.w) * p.h, NAN);

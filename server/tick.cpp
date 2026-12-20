@@ -19,6 +19,8 @@ double g_killAt = -1;
 std::string g_stopReason;
 int g_lastAnnounce = -1;
 bool g_autosaveWarned = false;
+double g_emptySince = -1;
+bool g_inIdleFps = false;
 double g_nextAutoMsgAt = -1;
 std::size_t g_autoMsgIdx = 0;
 std::size_t g_lastRandomIdx = std::size_t(-1);
@@ -90,6 +92,25 @@ void Tick() {
     ConsolePump();
     NetTick();
     AutohostTick();
+
+    // Idle power-save mode: drop offscreen FPS after 30 s with 0 players, snap back immediately on join.
+    if (OffscreenApplied() && Cfg().idleFps > 0 && NetIsHosting()) {
+        int activeFps = Cfg().maxFps > 0 ? Cfg().maxFps : 60;
+        if (NetPlayerCount() > 0) {
+            g_emptySince = -1;
+            if (g_inIdleFps) {
+                g_inIdleFps = false;
+                if (PatchSetFps(activeFps)) DT_INFO("render: player joined -> active %d fps", activeFps);
+            }
+        } else {
+            double now = NowS();
+            if (g_emptySince < 0) g_emptySince = now;
+            if (!g_inIdleFps && (now - g_emptySince) >= 30.0) {
+                g_inIdleFps = true;
+                if (PatchSetFps(Cfg().idleFps)) DT_INFO("render: 0 players for 30 s -> idle %d fps", Cfg().idleFps);
+            }
+        }
+    }
 
     if (Cfg().autosaveMinutes > 0 && !g_autosaveWarned) {
         g_autosaveWarned = true;

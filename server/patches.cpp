@@ -20,10 +20,12 @@ namespace {
 //   lea rax,[rsp+0x250]; mov [rsp+0x70],rax; cmp r8d,3; jg <"a joiner is turned away, the
 //   session holds %d players">
 // The game turns a joiner away when the count already exceeds 3: four seats with the host's.
-// Build 27184849 at 0x140b9487a: lea r15,[rsp+0x250]; cmp r8d,3; jg <the same message>.
+// Build 27366926 at 0x140bc56be: cmp r10d,3; jle +9; test sil,sil; jne <turned away>; lea rax,[rsp+0x230].
+// Build 27184849 matched "4C 8D BC 24 ?? ?? 00 00 41 83 F8 03 0F 8F ?? ?? ?? ??" + 11.
 // Build 27140130 matched "48 8D 84 24 ?? ?? 00 00 48 89 44 24 ?? 41 83 F8 03 0F 8F" + 16.
-constexpr const char* kCapSig = "4C 8D BC 24 ?? ?? 00 00 41 83 F8 03 0F 8F ?? ?? ?? ??";
-constexpr int kCapImmOffset = 11;
+constexpr const char* kCapSig =
+    "41 83 ?? 03 7E 09 40 84 F6 0F 85 ?? ?? ?? ?? 48 8D 84 24 ?? ?? 00 00";
+constexpr int kCapImmOffset = 3;
 constexpr int kGameCap = 4;
 constexpr int kMaxCap = 8;  // the link mask is 8 bits ("linked 0x%02x"); arrays past 8 are unproven
 
@@ -39,7 +41,7 @@ constexpr int kMaxCap = 8;  // the link mask is 8 bits ("linked 0x%02x"); arrays
 // its state frames tell every player it is stowed, so they hide it as they hide a figure that
 // sits in a machine. Remote players' walkers take the other branch and are untouched.
 constexpr const char* kHideSig =
-    "41 BE 01 00 00 00 83 BF ?? ?? ?? ?? 02 0F 85 ?? ?? ?? ?? 39 B7 ?? ?? ?? ?? 41 0F 95 C6";
+    "41 ?? 01 00 00 00 83 ?? ?? ?? ?? ?? 02 0F 85 ?? ?? ?? ?? 39 ?? ?? ?? ?? ?? 41 0F 95 ??";
 constexpr int kHideJccOffset = 13;
 constexpr std::uint8_t kHideOn[2] = {0x90, 0xE9};   // nop; jmp rel32 (same target, same next ip)
 constexpr std::uint8_t kHideOff[2] = {0x0F, 0x85};  // jne rel32
@@ -77,6 +79,8 @@ bool g_offscreen = false;
 int g_cap = kGameCap;
 std::uint8_t* g_hideSite = nullptr;
 bool g_hide = false;
+std::uint64_t* g_frameIntervalPtr = nullptr;
+int g_currentFps = 60;
 volatile std::uint8_t* g_crewFlag = nullptr;  // in the stub's page: 1 = the server is not crew
 std::vector<PatchStatus> g_status;
 
@@ -172,6 +176,23 @@ bool OffscreenApplied() {
     return g_offscreen;
 }
 
+bool PatchSetFps(int fps) {
+    std::lock_guard lk(g_mu);
+    if (!g_frameIntervalPtr || fps <= 0 || fps > 240) return false;
+    if (g_currentFps == fps) return true;
+    DWORD old;
+    if (!VirtualProtect(g_frameIntervalPtr, 8, PAGE_READWRITE, &old)) return false;
+    *g_frameIntervalPtr = 1'000'000'000ull / std::uint64_t(fps);
+    VirtualProtect(g_frameIntervalPtr, 8, old, &old);
+    g_currentFps = fps;
+    return true;
+}
+
+int CurrentFps() {
+    std::lock_guard lk(g_mu);
+    return g_currentFps;
+}
+
 namespace {
 void ApplyOffscreen() {
     std::lock_guard lk(g_mu);
@@ -196,18 +217,21 @@ void ApplyOffscreen() {
     std::string detail = "hidden window, nothing presented, audio to the dummy device";
 
     int fps = Cfg().maxFps;
-    if (fps > 0) {
+    if (fps > 0 || Cfg().idleFps > 0) {
         auto ipat = aob::ParsePattern(kFrameIntervalSig);
         auto ihits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *ipat, 4);
         if (ihits.size() == 1) {
             std::memcpy(&disp, ihits[0] + kFrameIntervalDisp, 4);
-            auto* interval = reinterpret_cast<std::uint64_t*>(ihits[0] + kFrameIntervalNextIp + disp);
+            g_frameIntervalPtr = reinterpret_cast<std::uint64_t*>(ihits[0] + kFrameIntervalNextIp + disp);
+            int targetFps = fps > 0 ? fps : 60;
             DWORD old;
-            if (VirtualProtect(interval, 8, PAGE_READWRITE, &old)) {
-                *interval = 1'000'000'000ull / std::uint64_t(fps);
-                VirtualProtect(interval, 8, old, &old);
-                detail += "; " + std::to_string(fps) + " frames a second";
-                if (fps < 30) detail += " (below 30 the simulation runs slower than real time)";
+            if (VirtualProtect(g_frameIntervalPtr, 8, PAGE_READWRITE, &old)) {
+                *g_frameIntervalPtr = 1'000'000'000ull / std::uint64_t(targetFps);
+                VirtualProtect(g_frameIntervalPtr, 8, old, &old);
+                g_currentFps = targetFps;
+                detail += "; " + std::to_string(targetFps) + " frames a second";
+                if (Cfg().idleFps > 0) detail += " (idle " + std::to_string(Cfg().idleFps) + " fps)";
+                if (targetFps < 30) detail += " (below 30 the simulation runs slower than real time)";
             }
         } else {
             detail += "; frame pacing signature missing, the game's 60 frames a second";

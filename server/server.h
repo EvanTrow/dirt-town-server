@@ -23,9 +23,12 @@ struct Config {
     int controlPort = 27017;  // loopback TCP admin console; 0 disables
     std::string controlPassword;
     std::string motd;
+    std::string chatPrefix = "Server";
     int playerCap = 5;  // total seats including the hidden server player
     bool hideServer = true;  // keep the server's own figure stowed, so players never see it
     std::string banFile = "bans.txt";
+    bool whitelistEnabled = false;
+    std::string whitelistFile = "whitelist.txt";
     std::string logFile = "dtserver.log";
     int logMaxMb = 20;
     std::string gnsDll = "GameNetworkingSockets.dll";
@@ -45,6 +48,10 @@ struct Config {
     bool mapAddressOnlyPlayers = true;
     int connectTimeoutMs = 10000;
     int connectedTimeoutMs = 20000;
+    int sendRateMin = 0;       // bytes/s; 0 = GNS default (e.g. 524288 = 512 KB/s)
+    int sendRateMax = 0;       // bytes/s; 0 = GNS default (e.g. 4194304 = 4 MB/s)
+    int sendBufferSize = 0;    // bytes;   0 = GNS default (e.g. 4194304 = 4 MB)
+    int nagleTimeUs = -1;      // microseconds; -1 = GNS default (5000), 0 = off
 
     // [autohost]
     bool autohost = false;
@@ -70,6 +77,7 @@ struct Config {
                         // only compute (grains, ground) reaches the GPU; llvmpipe can carry it
     int maxFps = 30;  // offscreen frames a second (the game's own pacing; it runs at most 2 ticks a
                       // frame, so below tick_hz/2 the simulation slows). 0 = the game's 60
+    int idleFps = 0;  // offscreen FPS when 0 players are connected for >= 30 s; 0 = disabled
     bool lowSettings = true;  // offscreen: write a small window and the lowest graphics into the
                               // game's settings.machine.toml at start (less memory, less GPU work)
 
@@ -117,17 +125,26 @@ std::vector<PlayerRow> NetPlayers();
 int NetPlayerCount();
 bool NetKick(steam::HSteamNetConnection conn, const std::string& reason);
 void NetSay(const std::string& text);
+void NetBroadcastChat(const std::string& sender, const std::string& text);
 void NetBroadcastShutdown(int seconds, const std::string& text);
 void NetSetMotd(const std::string& motd);
 void NetTick();  // from the RunFrame tick
 bool NetIsHosting();
 
-// ---- bans (bans.cpp) -----------------------------------------------------------------------
+// ---- bans & whitelist (bans.cpp) -----------------------------------------------------------
 void BansLoad();
 bool BansAdd(const std::string& entry, const std::string& note);
 bool BansRemove(const std::string& entry);
 bool BansMatch(std::uint64_t steamId, std::uint32_t ip);
 std::vector<std::string> BansList();
+
+void WhitelistLoad();
+bool WhitelistEnabled();
+void WhitelistSetEnabled(bool on);
+bool WhitelistAdd(const std::string& entry, const std::string& note);
+bool WhitelistRemove(const std::string& entry);
+bool WhitelistAllowed(std::uint64_t steamId, std::uint32_t ip);
+std::vector<std::string> WhitelistList();
 
 // ---- console (console.cpp) -----------------------------------------------------------------
 void ConsoleStart();
@@ -152,6 +169,8 @@ void PatchesApply();
 std::vector<PatchStatus> PatchesStatus();
 bool PatchSetCap(int cap, std::string* detail);
 bool PatchSetHide(bool on, std::string* detail);
+bool PatchSetFps(int fps);
+int CurrentFps();
 bool OffscreenApplied();
 bool HideApplied();
 int CurrentCap();

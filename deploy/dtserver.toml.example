@@ -12,6 +12,7 @@ info_port = 27016         # UDP, server-browser queries; 0 disables
 control_port = 27017      # TCP on 127.0.0.1 only, admin console; 0 disables
 control_password = ""     # if set, a console client must send "auth <password>" first
 motd = "Welcome! Be nice to the dirt."
+chat_prefix = "Server"    # Short tag shown before server/auto-messages in in-game chat (e.g. [Server])
 # Seats including the server's own hidden one. The game allows 4; 5 keeps 4 players.
 # Above 4 is experimental (docs/re-ledger.md Q7). Range 2..8.
 player_cap = 5
@@ -20,6 +21,8 @@ player_cap = 5
 # (Q14). The console's 'hide on|off' switches it while running.
 hide_server = true
 ban_file = "bans.txt"
+whitelist = false
+whitelist_file = "whitelist.txt"
 log_file = "dtserver.log"
 log_max_mb = 20
 gns_dll = "GameNetworkingSockets.dll"
@@ -40,6 +43,11 @@ language = "english"
 map_address_only_players = true
 connect_timeout_ms = 10000
 connected_timeout_ms = 20000
+# Optional GNS transport tuning (0 / -1 = GNS default). Recommended for busy roots:
+# send_rate_min = 524288      # 512 KB/s per player
+# send_rate_max = 4194304     # 4 MB/s per player
+# send_buffer_size = 4194304  # 4 MB send buffer
+# nagle_time_us = 1000        # 1 ms (0 = off, default 5000 us)
 
 [host]
 # The site the server opens and hosts as it starts, with no menus (docs/re-ledger.md Q4).
@@ -59,6 +67,8 @@ draw = false
 # Offscreen frames a second. The game runs at most 2 ticks a frame, so keep this at least half of
 # the game's tick_hz (60), or the simulation slows. 0 = the game's own 60.
 max_fps = 30
+# Power-save FPS when 0 players are connected for 30 s (0 = disabled). Snaps back on join.
+idle_fps = 10
 # Offscreen: write a small window and the lowest graphics into the game's settings at every start.
 low_settings = true
 
@@ -87,9 +97,9 @@ interval_min = 0
 # The site map: the server writes what the game holds into <data_dir>/dtmap/ for dtmap.py, a
 # read-only 3D page of the site (dtmanager serves it on DT_MAP_PORT, 8090).
 enabled = true
-interval_s = 2            # machines and players
-ground_interval_s = 2     # ground, trees and rocks; read a few rows a frame, written only when changed
-ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 400,000 points
+interval_s = 10           # machines and players
+ground_interval_s = 30    # ground, trees and rocks; read a few rows a frame, written only when changed
+ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 1,200,000 points
 
 [messages]
 # Optional periodic server announcements sent to connected dtclient players.
