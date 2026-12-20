@@ -351,7 +351,63 @@ let settings = null;
 const changed = new Map(); // id -> value
 const gameChanged = new Map();
 
+function parseMsgEntry(raw) {
+  const m = String(raw || "").match(/^(\d{1,4})\|\s*(.*)$/);
+  if (m && parseInt(m[1], 10) > 0) return { mins: String(parseInt(m[1], 10)), text: m[2] };
+  return { mins: "", text: String(raw || "") };
+}
+
+function messageListEditor(value, onchange) {
+  const items = (value || []).map(parseMsgEntry);
+  const box = h("div", { class: "msg-list" });
+  const rowsWrap = h("div", { class: "msg-rows" });
+
+  function emit() {
+    const out = [];
+    for (const it of items) {
+      const t = it.text.trim();
+      if (!t) continue;
+      const mins = parseInt(it.mins, 10);
+      out.push(mins > 0 ? `${Math.min(1440, mins)}|${t}` : t);
+    }
+    onchange(out);
+  }
+
+  function render() {
+    rowsWrap.replaceChildren(...items.map((it, idx) => {
+      const txt = h("input", {
+        type: "text", class: "msg-text", value: it.text,
+        placeholder: "Message text...",
+        oninput: (e) => { it.text = e.target.value; emit(); },
+      });
+      const mins = h("input", {
+        type: "number", class: "msg-mins", value: it.mins, min: 1, max: 1440,
+        placeholder: "Def.",
+        title: "Custom minutes (empty = default interval)",
+        oninput: (e) => { it.mins = e.target.value; emit(); },
+      });
+      const del = h("button", {
+        type: "button", class: "msg-del", title: "Remove",
+        onclick: () => { items.splice(idx, 1); render(); emit(); },
+      }, "×");
+      return h("div", { class: "msg-row" }, txt, mins, h("span", { class: "msg-unit" }, "min"), del);
+    }));
+  }
+
+  const addBtn = h("button", {
+    type: "button", class: "msg-add",
+    onclick: () => { items.push({ mins: "", text: "" }); render(); },
+  }, "+ Add message");
+
+  render();
+  box.append(rowsWrap, addBtn);
+  return box;
+}
+
 function fieldInput(kind, value, onchange, opts = {}) {
+  if (opts.id === "messages.list") {
+    return messageListEditor(value, onchange);
+  }
   if (kind === "bool") {
     return h("input", { type: "checkbox", checked: !!value, disabled: opts.disabled, onchange: (e) => onchange(e.target.checked) });
   }
@@ -391,7 +447,7 @@ async function loadSettings() {
         if (k.kind === "secret" ? v === "" : same(v, orig)) changed.delete(k.id); else changed.set(k.id, v);
         label.style.color = changed.has(k.id) ? "var(--accent)" : "";
         updateSavebar();
-      }, { min: k.min, max: k.max });
+      }, { min: k.min, max: k.max, id: k.id });
       if (k.kind === "secret" && orig) input.placeholder = "set; type to change";
       wrap.append(input, k.help ? h("div", { class: "help" }, k.help) : "");
       return [label, wrap];

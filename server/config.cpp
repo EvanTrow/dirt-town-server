@@ -113,6 +113,12 @@ bool LoadConfig(std::string* error) {
     c.mapGroundIntervalS = std::max(1, int(mp.GetInt("ground_interval_s", c.mapGroundIntervalS)));
     c.mapGroundCellM = std::clamp(mp.GetFloat("ground_cell_m", c.mapGroundCellM), 0.25, 8.0);
 
+    const auto& msg = doc->Get("messages");
+    c.autoMsgEnabled = msg.GetBool("enabled", c.autoMsgEnabled);
+    c.autoMsgRandom = msg.GetBool("random", c.autoMsgRandom);
+    c.autoMsgIntervalMin = std::clamp(int(msg.GetInt("interval_min", c.autoMsgIntervalMin)), 1, 1440);
+    c.autoMessages = msg.GetStrings("list");
+
     if (c.publicIp.empty()) {
         if (error) *error = "[server] public_ip is required: it is the address players reach and goes into the server ID";
         return false;
