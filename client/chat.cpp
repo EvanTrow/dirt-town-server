@@ -245,7 +245,7 @@ void UpdateLayout() {
     int numLines = std::max(int(lines.size()), g_inputOpen ? 1 : 0);
     int h = S(kPad) * 2 + numLines * S(kLineH) + (g_inputOpen ? S(kInputH) + S(8) : 0);
     int x = gr.left + S(18);
-    int y = gr.bottom - h - S(90);
+    int y = gr.bottom - h - S(280);
 
     bool moved = !g_visible || x != g_lastX || y != g_lastY || w != g_lastW || h != g_lastH;
     if (moved) {
