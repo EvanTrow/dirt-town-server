@@ -243,16 +243,83 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
 .msg-add { align-self: flex-start; margin-top: 2px; }
 
 /* clipboard register sub-tabs for settings */
-.clipboard-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-  margin-bottom: 12px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); }
-.subtabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.subtab { background: var(--shade); color: var(--ink); border: 2px solid var(--muted); border-bottom: none;
-  border-radius: 6px 6px 0 0; padding: 6px 12px; font-weight: 700; font-size: 13px; cursor: pointer; }
-.subtab:hover { background: var(--paper-top); }
-.subtab.active { background: var(--field); border-color: var(--ink); color: var(--ink); position: relative; top: 2px; }
-.subtab .dot { color: var(--accent, var(--red)); font-size: 11px; }
-.autosave-toggle { font-size: 13px; font-weight: 700; gap: 6px; }
-.autosave-state { font-weight: 400; font-size: 12px; color: var(--green); margin-left: 4px; }
+#tab-settings.active {
+  position: relative;
+  background: linear-gradient(180deg, #644b35 0%, #4d3927 100%);
+  border: 3px solid #241a12;
+  border-radius: 12px;
+  padding: 34px 18px 18px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+#tab-settings.active::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 150px;
+  height: 26px;
+  background: linear-gradient(180deg, #9a9892 0%, #787671 100%);
+  border: 2.5px solid #2a2318;
+  border-radius: 6px 6px 4px 4px;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, .4), inset 0 6px 0 -3px #4a4946;
+}
+.clipboard-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 0;
+  padding: 0 4px;
+}
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; }
+.subtab {
+  background: var(--shade);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  padding: 7px 13px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: .92;
+}
+.subtab:hover { background: var(--paper); opacity: 1; }
+.subtab.active {
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 1;
+  padding-bottom: 9px;
+  margin-bottom: -2px;
+  position: relative;
+  z-index: 2;
+}
+.subtab .dot { color: var(--red); font-size: 11px; }
+#tab-settings .card {
+  margin-top: 0;
+  border-top: 2px solid var(--ink);
+  position: relative;
+  z-index: 1;
+}
+#tab-settings #settings-form .card + .card { margin-top: 14px; }
+.autosave-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--ticket);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  padding: 4px 10px;
+  margin-bottom: 6px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, .25);
+  cursor: pointer;
+}
+.autosave-state { font-weight: 700; font-size: 12px; color: var(--ok); margin-left: 4px; }
 
 @media (max-width: 700px) {
   .fields { grid-template-columns: 1fr; gap: 4px; }
