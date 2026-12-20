@@ -103,7 +103,50 @@ nav a.active { color: var(--board-ink); border-bottom-color: #f2c21b; }
 nav a.map-link { margin-left: auto; color: #f2c21b; }
 nav a.map-link:hover { color: #ffe066; border-bottom-color: #f2c21b; }
 
-main { padding: 18px 20px 100px; max-width: 1200px; margin: 0 auto; }
+main {
+  position: relative;
+  max-width: 1200px;
+  margin: 26px auto 60px;
+  padding: 38px 22px 32px;
+  background: linear-gradient(180deg, #644b35 0%, #4d3927 100%);
+  border: 3px solid #241a12;
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+/* metallic clipboard clamp plate (with two rivets) */
+main::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 176px;
+  height: 24px;
+  background:
+    radial-gradient(circle at 18px 50%, #3a3835 0 3px, #b8b6b0 3.5px 4.5px, transparent 5px),
+    radial-gradient(circle at calc(100% - 18px) 50%, #3a3835 0 3px, #b8b6b0 3.5px 4.5px, transparent 5px),
+    linear-gradient(180deg, #a6a49e 0%, #7d7b75 55%, #65635e 100%);
+  border: 2.5px solid #241a12;
+  border-radius: 6px;
+  box-shadow: 0 4px 7px rgba(0, 0, 0, .45), inset 0 2px 0 rgba(255, 255, 255, .3);
+  z-index: 5;
+}
+/* raised metal wire bail / hanger loop on top of the clamp */
+main::after {
+  content: "";
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 78px;
+  height: 22px;
+  background: transparent;
+  border: 5px solid #9e9c96;
+  border-bottom: none;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -1px 0 #241a12, inset 0 2px 0 rgba(255, 255, 255, .35), 0 2px 4px rgba(0, 0, 0, .4);
+  z-index: 4;
+}
 .tab { display: none; }
 .tab.active { display: block; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
@@ -243,27 +286,6 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
 .msg-add { align-self: flex-start; margin-top: 2px; }
 
 /* clipboard register sub-tabs for settings */
-#tab-settings.active {
-  position: relative;
-  background: linear-gradient(180deg, #644b35 0%, #4d3927 100%);
-  border: 3px solid #241a12;
-  border-radius: 12px;
-  padding: 34px 18px 18px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .12);
-}
-#tab-settings.active::before {
-  content: "";
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 150px;
-  height: 26px;
-  background: linear-gradient(180deg, #9a9892 0%, #787671 100%);
-  border: 2.5px solid #2a2318;
-  border-radius: 6px 6px 4px 4px;
-  box-shadow: 0 3px 6px rgba(0, 0, 0, .4), inset 0 6px 0 -3px #4a4946;
-}
 .clipboard-bar {
   display: flex;
   flex-wrap: wrap;
