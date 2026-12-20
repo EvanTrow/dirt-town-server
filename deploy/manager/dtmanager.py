@@ -167,12 +167,12 @@ SCHEMA = [
       "Minutes between automatic messages without their own timer (only sent while at least 1 player is online).", lo=1, hi=1440),
     K("messages", "list", "list", [], "Messages",
       "Add messages with +. Leave minutes empty to use the default interval, or set an individual minute timer per message."),
-    K("autorestart", "enabled", "bool", False, "Scheduled daily restart",
-      "Automatically restart the server once a day at the configured local time (handled by dtmanager.py)."),
-    K("autorestart", "time", "str", "04:00", "Restart time (HH:MM)",
-      "24-hour local server time, e.g. 04:00."),
-    K("autorestart", "warn_minutes", "int", 15, "Warning before restart (min)",
-      "In-game warnings sent before the scheduled restart (e.g. 15, 5 and 1 min).", lo=1, hi=60),
+    K("autorestart", "enabled", "bool", False, "Scheduled restarts",
+      "Automatically restart the server at the configured local time(s) (handled by dtmanager.py)."),
+    K("autorestart", "time", "str", "04:00", "Restart time(s) (HH:MM)",
+      "One or more 24h local times, comma-separated, e.g. '04:00' or '00:00, 06:00, 12:00, 18:00' (short '12' = '12:00')."),
+    K("autorestart", "warn_schedule", "str", "15, 5, 1", "Warning minutes before restart",
+      "Comma-separated minutes before each restart to warn players, e.g. '15, 5, 1' or '30, 10, 5, 1'."),
     K("autorestart", "warn_message", "str", "Scheduled server restart in {min} min", "Warning message",
       "Text sent to players before the restart. Use {min} for the remaining minutes."),
     K("autorestart", "restart_reason", "str", "Scheduled server restart", "Restart reason",
@@ -575,8 +575,8 @@ class Supervisor:
         self.unresponsive_since = None  # when the console stopped answering
         self.idle_since = None  # when the server's processes stopped using CPU
         self._ar_last_check = 0.0
-        self._ar_warned: set[tuple[str, int]] = set()
-        self._ar_done_date: str | None = None
+        self._ar_warned: set[tuple[str, int, int]] = set()
+        self._ar_done_slots: set[tuple[str, int]] = set()
         threading.Thread(target=self._loop, name="supervise", daemon=True).start()
         threading.Thread(target=self._poll, name="poll", daemon=True).start()
 
@@ -651,19 +651,50 @@ class Supervisor:
                 self._ar_last_check = time.time()
                 self._check_autorestart()
 
+    @staticmethod
+    def _parse_restart_times(raw: str) -> list[int]:
+        """Parse comma-separated 24h times ('04:00', '12', '0, 6, 12, 18') into minutes since midnight."""
+        out: list[int] = []
+        for token in str(raw or "").replace(";", ",").split(","):
+            t = token.strip()
+            if not t:
+                continue
+            try:
+                if ":" in t:
+                    h_s, m_s = t.split(":", 1)
+                    th, tm = int(h_s.strip()), int(m_s.strip())
+                else:
+                    th, tm = int(t), 0
+                if 0 <= th <= 23 and 0 <= tm <= 59:
+                    out.append(th * 60 + tm)
+            except ValueError:
+                continue
+        return sorted(set(out))
+
+    @staticmethod
+    def _parse_warn_schedule(raw: str) -> list[int]:
+        out: list[int] = []
+        for token in str(raw or "15, 5, 1").replace(";", ",").split(","):
+            t = token.strip()
+            if not t:
+                continue
+            try:
+                v = int(t)
+                if 1 <= v <= 120:
+                    out.append(v)
+            except ValueError:
+                continue
+        return sorted(set(out), reverse=True)
+
     def _check_autorestart(self) -> None:
         try:
             cfg = load_config()
             if not cfg_get(cfg, "autorestart.enabled"):
                 return
-            tstr = str(cfg_get(cfg, "autorestart.time") or "04:00").strip()
-            parts = tstr.split(":")
-            if len(parts) != 2:
+            targets = self._parse_restart_times(str(cfg_get(cfg, "autorestart.time") or "04:00"))
+            if not targets:
                 return
-            th, tm = int(parts[0]), int(parts[1])
-            if not (0 <= th <= 23 and 0 <= tm <= 59):
-                return
-            warn_min = max(1, min(60, int(cfg_get(cfg, "autorestart.warn_minutes") or 15)))
+            warn_points = self._parse_warn_schedule(str(cfg_get(cfg, "autorestart.warn_schedule") or "15, 5, 1"))
             warn_tpl = str(cfg_get(cfg, "autorestart.warn_message") or "Scheduled server restart in {min} min").strip()
             restart_reason = str(cfg_get(cfg, "autorestart.restart_reason") or "Scheduled server restart").strip()
         except Exception:
@@ -674,32 +705,31 @@ class Supervisor:
             port, pw = self.console_cfg
         now = time.localtime()
         today = time.strftime("%Y-%m-%d", now)
-        if self._ar_done_date == today:
-            return
         now_m = now.tm_hour * 60 + now.tm_min
-        tgt_m = th * 60 + tm
-        diff = tgt_m - now_m
-        if diff < 0:
-            return
-        if diff == 0:
-            self._ar_done_date = today
-            log(f"scheduled auto-restart at {th:02d}:{tm:02d}")
-            try:
-                self.with_server_stopped("scheduled restart", lambda: None, True, 30, restart_reason)
-            except Busy:
-                pass
-            return
-        warn_points = sorted({warn_min, 5, 1} & set(range(1, warn_min + 1)), reverse=True)
-        for wm in warn_points:
-            if diff == wm and (today, wm) not in self._ar_warned:
-                self._ar_warned.add((today, wm))
-                msg = warn_tpl.replace("{min}", str(wm))
+        for tgt_m in targets:
+            diff = tgt_m - now_m
+            if diff < 0:
+                continue
+            if diff == 0:
+                if (today, tgt_m) in self._ar_done_slots:
+                    continue
+                self._ar_done_slots.add((today, tgt_m))
+                log(f"scheduled auto-restart at {tgt_m // 60:02d}:{tgt_m % 60:02d}")
                 try:
-                    if port:
-                        console_call(port, pw, f"say {msg}", timeout=5.0)
-                except Exception:
+                    self.with_server_stopped("scheduled restart", lambda: None, True, 30, restart_reason)
+                except Busy:
                     pass
-                log(f"auto-restart warning: {msg}")
+                return
+            for wm in warn_points:
+                if diff == wm and (today, tgt_m, wm) not in self._ar_warned:
+                    self._ar_warned.add((today, tgt_m, wm))
+                    msg = warn_tpl.replace("{min}", str(wm))
+                    try:
+                        if port:
+                            console_call(port, pw, f"say {msg}", timeout=5.0)
+                    except Exception:
+                        pass
+                    log(f"auto-restart warning ({tgt_m // 60:02d}:{tgt_m % 60:02d}): {msg}")
 
     def _ready(self) -> bool:
         """The shim refuses to start without a public IPv4 address: wait for one instead."""

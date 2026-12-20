@@ -116,9 +116,9 @@ list = [
 ]
 
 [autorestart]
-# Optional scheduled daily restart handled by dtmanager.py (24h HH:MM local time).
+# Optional scheduled restarts handled by dtmanager.py (24h local time, comma-separated).
 enabled = false
 time = "04:00"
-warn_minutes = 15
+warn_schedule = "15, 5, 1"
 warn_message = "Scheduled server restart in {min} min"
 restart_reason = "Scheduled server restart"
