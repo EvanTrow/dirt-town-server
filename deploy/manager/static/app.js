@@ -560,7 +560,7 @@ let lang = (() => {
     const saved = localStorage.getItem("dt_lang");
     if (saved === "de" || saved === "en") return saved;
   } catch { /* ignore */ }
-  return "en";
+  return /^de\b/i.test(navigator.language || "") ? "de" : "en"; // none chosen yet: the browser's own
 })();
 
 function tr(key, vars = null) {
@@ -575,9 +575,14 @@ function sectionTitle(sec, fallback) {
   return (I18N[lang] && I18N[lang].sections && I18N[lang].sections[sec]) || fallback;
 }
 
+// Only a language someone picked is kept, so the browser's own goes on deciding until then.
+function chooseLang(next) {
+  try { localStorage.setItem("dt_lang", next); } catch { /* ignore */ }
+  applyLang(next);
+}
+
 function applyLang(next, rerender = true) {
   lang = next === "de" ? "de" : "en";
-  try { localStorage.setItem("dt_lang", lang); } catch { /* ignore */ }
   document.documentElement.lang = lang;
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
     btn.setAttribute("aria-pressed", btn.dataset.lang === lang ? "true" : "false");
@@ -1629,7 +1634,7 @@ function showTab() {
 
 document.addEventListener("DOMContentLoaded", () => {
   for (const btn of document.querySelectorAll(".lang-switch button[data-lang]")) {
-    btn.onclick = () => applyLang(btn.dataset.lang);
+    btn.onclick = () => chooseLang(btn.dataset.lang);
   }
   applyLang(lang, false);
   askSetup();
