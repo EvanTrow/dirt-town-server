@@ -77,6 +77,8 @@ bool g_offscreen = false;
 int g_cap = kGameCap;
 std::uint8_t* g_hideSite = nullptr;
 bool g_hide = false;
+std::uint64_t* g_frameIntervalPtr = nullptr;
+int g_currentFps = 60;
 volatile std::uint8_t* g_crewFlag = nullptr;  // in the stub's page: 1 = the server is not crew
 std::vector<PatchStatus> g_status;
 
@@ -172,6 +174,23 @@ bool OffscreenApplied() {
     return g_offscreen;
 }
 
+bool PatchSetFps(int fps) {
+    std::lock_guard lk(g_mu);
+    if (!g_frameIntervalPtr || fps <= 0 || fps > 240) return false;
+    if (g_currentFps == fps) return true;
+    DWORD old;
+    if (!VirtualProtect(g_frameIntervalPtr, 8, PAGE_READWRITE, &old)) return false;
+    *g_frameIntervalPtr = 1'000'000'000ull / std::uint64_t(fps);
+    VirtualProtect(g_frameIntervalPtr, 8, old, &old);
+    g_currentFps = fps;
+    return true;
+}
+
+int CurrentFps() {
+    std::lock_guard lk(g_mu);
+    return g_currentFps;
+}
+
 namespace {
 void ApplyOffscreen() {
     std::lock_guard lk(g_mu);
@@ -196,18 +215,21 @@ void ApplyOffscreen() {
     std::string detail = "hidden window, nothing presented, audio to the dummy device";
 
     int fps = Cfg().maxFps;
-    if (fps > 0) {
+    if (fps > 0 || Cfg().idleFps > 0) {
         auto ipat = aob::ParsePattern(kFrameIntervalSig);
         auto ihits = aob::FindAll(aob::ModuleSection(nullptr, ".text"), *ipat, 4);
         if (ihits.size() == 1) {
             std::memcpy(&disp, ihits[0] + kFrameIntervalDisp, 4);
-            auto* interval = reinterpret_cast<std::uint64_t*>(ihits[0] + kFrameIntervalNextIp + disp);
+            g_frameIntervalPtr = reinterpret_cast<std::uint64_t*>(ihits[0] + kFrameIntervalNextIp + disp);
+            int targetFps = fps > 0 ? fps : 60;
             DWORD old;
-            if (VirtualProtect(interval, 8, PAGE_READWRITE, &old)) {
-                *interval = 1'000'000'000ull / std::uint64_t(fps);
-                VirtualProtect(interval, 8, old, &old);
-                detail += "; " + std::to_string(fps) + " frames a second";
-                if (fps < 30) detail += " (below 30 the simulation runs slower than real time)";
+            if (VirtualProtect(g_frameIntervalPtr, 8, PAGE_READWRITE, &old)) {
+                *g_frameIntervalPtr = 1'000'000'000ull / std::uint64_t(targetFps);
+                VirtualProtect(g_frameIntervalPtr, 8, old, &old);
+                g_currentFps = targetFps;
+                detail += "; " + std::to_string(targetFps) + " frames a second";
+                if (Cfg().idleFps > 0) detail += " (idle " + std::to_string(Cfg().idleFps) + " fps)";
+                if (targetFps < 30) detail += " (below 30 the simulation runs slower than real time)";
             }
         } else {
             detail += "; frame pacing signature missing, the game's 60 frames a second";

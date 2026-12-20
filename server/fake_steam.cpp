@@ -103,6 +103,7 @@ void EnsureInit() {
                 dt::FormatEndpoint(c.publicEndpoint).c_str(), srv::ServerSteamId(), srv::ServerSteamId());
         DT_INFO("app %u, build id %d, beta '%s'", c.appId, c.buildId, c.betaName.c_str());
         srv::BansLoad();
+        srv::WhitelistLoad();
         srv::PatchesApply();
         std::string netErr;
         if (!srv::NetInit(&netErr)) DT_ERROR("networking unavailable: %s", netErr.c_str());

@@ -155,9 +155,43 @@ static void TestServerList() {
     DeleteFileA(path);
 }
 
+void TestIpv4Cidr() {
+    auto c24 = dt::ParseIpv4Cidr("203.0.113.55/24");
+    CHECK(c24.has_value());
+    if (c24) {
+        CHECK(c24->Contains((203u << 24) | (0u << 16) | (113u << 8) | 0u));
+        CHECK(c24->Contains((203u << 24) | (0u << 16) | (113u << 8) | 255u));
+        CHECK(!c24->Contains((203u << 24) | (0u << 16) | (114u << 8) | 1u));
+    }
+    auto c32 = dt::ParseIpv4Cidr("10.0.0.1/32");
+    CHECK(c32.has_value());
+    if (c32) {
+        CHECK(c32->Contains((10u << 24) | 1u));
+        CHECK(!c32->Contains((10u << 24) | 2u));
+    }
+    auto c0 = dt::ParseIpv4Cidr("0.0.0.0/0");
+    CHECK(c0.has_value());
+    if (c0) {
+        CHECK(c0->mask == 0u);
+        CHECK(c0->Contains((192u << 24) | (168u << 16) | (1u << 8) | 1u));
+    }
+    // Malformed CIDRs must be rejected strictly
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0/33").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0/-1").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0/+24").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0/24junk").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0junk/24").has_value());
+    CHECK(!dt::ParseIpv4Cidr("203.0.113.0:27015/24").has_value());
+    CHECK(!dt::ParseIpv4Cidr("999.0.0.1/24").has_value());
+    CHECK(!dt::ParseIpv4Cidr("/24").has_value());
+    CHECK(!dt::ParseIpv4Cidr("10.0.0.1/").has_value());
+}
+
 int main(int argc, char** argv) {
     TestServerList();
     TestCodec();
+    TestIpv4Cidr();
     TestSideChannel();
     TestVersion();
     TestToml();
