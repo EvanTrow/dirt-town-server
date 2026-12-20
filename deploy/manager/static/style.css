@@ -333,6 +333,7 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
   gap: 6px;
   font-size: 13px;
   font-weight: 700;
+  white-space: nowrap;
   background: var(--ticket);
   color: var(--ink);
   border: 2px solid var(--ink);
@@ -342,7 +343,27 @@ details > summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; fo
   box-shadow: 0 2px 4px rgba(0, 0, 0, .25);
   cursor: pointer;
 }
-.autosave-state { font-weight: 700; font-size: 12px; color: var(--ok); margin-left: 4px; }
+.autosave-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 160;
+  background: linear-gradient(180deg, var(--ticket), var(--ticket-low));
+  color: var(--ok);
+  border: 2.5px solid var(--ink);
+  border-left: 6px solid var(--ok);
+  border-radius: 6px;
+  padding: 10px 16px;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 4px 5px 0 rgba(0, 0, 0, .4);
+  transform: translateX(calc(100% + 40px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), opacity .22s ease;
+}
+.autosave-toast.show { transform: translateX(0); opacity: 1; }
+.autosave-toast.err { color: var(--red); border-left-color: var(--red); background: var(--chit); }
 
 @media (max-width: 700px) {
   .fields { grid-template-columns: 1fr; gap: 4px; }

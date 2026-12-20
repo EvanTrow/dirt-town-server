@@ -990,9 +990,22 @@ function isAutoSaveOn() {
   return localStorage.getItem("dt_settings_autosave") === "1";
 }
 
-function setAutoSaveState(msg) {
-  const el = $("settings-autosave-state");
-  if (el) el.textContent = msg;
+let autoSaveToastTimer = null;
+
+function setAutoSaveState(msg, autoHideMs = 0) {
+  const el = $("autosave-toast");
+  if (!el) return;
+  clearTimeout(autoSaveToastTimer);
+  if (!msg) {
+    el.classList.remove("show");
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle("err", msg.includes("Fehler") || msg.includes("Error"));
+  el.classList.add("show");
+  if (autoHideMs > 0) {
+    autoSaveToastTimer = setTimeout(() => el.classList.remove("show"), autoHideMs);
+  }
 }
 
 function applySettingsSubtab(groupId) {
@@ -1248,7 +1261,7 @@ async function saveSettings(isAuto = false) {
       updateSavebar();
       setAutoSaveState(lang === "de"
         ? (restartNeeded ? "Gespeichert ✓ (Neustart nötig)" : "Gespeichert ✓")
-        : (restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓"));
+        : (restartNeeded ? "Saved ✓ (restart needed)" : "Saved ✓"), 4000);
       refresh();
       return;
     }
