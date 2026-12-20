@@ -100,3 +100,14 @@ enabled = true
 interval_s = 10           # machines and players
 ground_interval_s = 30    # ground, trees and rocks; read a few rows a frame, written only when changed
 ground_cell_m = 1.0       # the map's ground grid; the server keeps it under 1,200,000 points
+
+[messages]
+# Optional periodic server announcements sent to connected dtclient players.
+# Prefix a message with "<minutes>|" for an individual timer, e.g. "180|Take a short break!".
+enabled = false
+random = false
+interval_min = 30
+list = [
+  "Welcome to the server!",
+  "The server saves automatically every 5 minutes.",
+]

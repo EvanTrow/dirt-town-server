@@ -159,11 +159,20 @@ SCHEMA = [
       lo=0.25, hi=8),
     K("autosave", "interval_min", "int", 0, "Autosave interval (min)",
       "Not available yet (docs/re-ledger.md Q5). The game already saves every 5 minutes and as it closes.", lo=0, hi=1440),
+    K("messages", "enabled", "bool", False, "Auto-messages enabled",
+      "Send periodic server announcements to connected dtclient players while hosting."),
+    K("messages", "random", "bool", False, "Random order",
+      "Pick shared-interval messages in random order instead of sequentially."),
+    K("messages", "interval_min", "int", 30, "Default interval (min)",
+      "Minutes between automatic messages without their own timer (only sent while at least 1 player is online).", lo=1, hi=1440),
+    K("messages", "list", "list", [], "Messages",
+      "Add messages with +. Leave minutes empty to use the default interval, or set an individual minute timer per message."),
 ]
 SCHEMA_BY_ID = {k["id"]: k for k in SCHEMA}
 SECTIONS = {
     "server": "Server", "host": "Hosted site", "render": "Headless running", "net": "Network",
     "steam": "Steam", "autohost": "Autohost (menu clicks)", "autosave": "Autosave", "map": "Site map",
+    "messages": "Auto-Messages",
 }
 
 # Game settings (settings.machine.toml) that [render] low_settings rewrites at every start.

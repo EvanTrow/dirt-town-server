@@ -87,6 +87,12 @@ struct Config {
     int mapGroundIntervalS = 2;   // ground, trees and rocks (written only when they change)
     double mapGroundCellM = 1.0;  // ground sample spacing; coarser on big sites
 
+    // [messages]: automatic periodic server announcements
+    bool autoMsgEnabled = false;
+    bool autoMsgRandom = false;
+    int autoMsgIntervalMin = 30;
+    std::vector<std::string> autoMessages;
+
     // derived
     std::string baseDir;  // folder of the game exe, with trailing slash
     Endpoint publicEndpoint;
