@@ -16,8 +16,10 @@
 #include <windows.h>
 
 #include <cstdlib>
+#include <atomic>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <regex>
@@ -25,6 +27,7 @@
 #include <vector>
 
 #include "../common/log.h"
+#include "../common/steam_login.h"
 #include "../common/sidechannel.h"
 #include "../common/version.h"
 #include "server.h"
@@ -45,6 +48,9 @@ struct Gns {
     void (*Kill)() = nullptr;
     HSteamListenSocket (*CreateListenSocketIP)(void*, const SteamNetworkingIPAddr*, int,
                                                const SteamNetworkingConfigValue_t*) = nullptr;
+    HSteamListenSocket (*CreateListenSocketP2P)(void*, int, int, const SteamNetworkingConfigValue_t*) = nullptr;
+    HSteamNetConnection (*ConnectP2P)(void*, const SteamNetworkingIdentity*, int, int,
+                                      const SteamNetworkingConfigValue_t*) = nullptr;
     EResult (*AcceptConnection)(void*, HSteamNetConnection) = nullptr;
     bool (*CloseConnection)(void*, HSteamNetConnection, int, const char*, bool) = nullptr;
     bool (*CloseListenSocket)(void*, HSteamListenSocket) = nullptr;
@@ -61,9 +67,17 @@ struct Gns {
     bool (*SetGlobalConfigValueInt32)(void*, int, int32) = nullptr;
     bool (*SetGlobalCallback)(void*, FnSteamNetConnectionStatusChanged) = nullptr;
     bool (*SetDebugOutputFunction)(void*, int, void (*)(int, const char*)) = nullptr;
+    void (*InitRelayNetworkAccess)(void*) = nullptr;
 };
 Gns g;
 bool g_ok = false;
+bool g_native = false;
+std::atomic<uint64> g_nativeId{0};
+HSteamPipe g_nativePipe = 0;
+void (*g_nativeShutdown)() = nullptr;
+void (*g_nativeFrame)(HSteamPipe) = nullptr;
+bool (*g_nativeNext)(HSteamPipe, CallbackMsg_t*) = nullptr;
+void (*g_nativeFree)(HSteamPipe) = nullptr;
 
 struct Conn {
     HSteamNetConnection h = 0;
@@ -74,6 +88,7 @@ struct Conn {
     bool gameKnows = false;   // the game has been told about this connection
     bool fake = false;        // synthetic connection from a server-side ConnectP2P
     bool closedByUs = false;  // closed by a kick; the game's later CloseConnection is a no-op
+    bool endLogged = false;
     bool kickPending = false;
     double kickAt = 0;
     std::string kickReason;
@@ -137,7 +152,7 @@ double Now() { return srv::NowS(); }
 
 uint64 GameIdFor(const SteamNetConnectionInfo_t& info) {
     uint64 id = info.m_identityRemote.GetSteamID64();
-    if (id) return id;
+    if (id || g_native) return id;
     if (!srv::Cfg().mapAddressOnlyPlayers) return 0;
     dt::Endpoint ep{info.m_addrRemote.GetIPv4(), info.m_addrRemote.m_port};
     if (!ep.ip) return 0;
@@ -225,6 +240,11 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
         c.gameId = GameIdFor(info);
         c.since = Now();
         c.lastInfo = info;
+        if (g_native && !c.gameId) {
+            DT_WARN("native steam: refusing connection without a Steam identity");
+            g.CloseConnection(g.sockets, c.h, k_ESteamNetConnectionEnd_App_Min + 2, "Steam identity required", false);
+            return;
+        }
         std::string addr = dt::FormatEndpoint({info.m_addrRemote.GetIPv4(), info.m_addrRemote.m_port});
         if (srv::BansMatch(c.gameId, info.m_addrRemote.GetIPv4())) {
             DT_INFO("net: refused banned %s (%llu)", addr.c_str(), c.gameId);
@@ -241,12 +261,19 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
         it = g_conns.emplace(c.h, c).first;
     }
     Conn& c = it->second;
+    const auto previousState = c.lastInfo.m_eState;
     c.lastInfo = info;
     if (c.closedByUs) return;
 
-    if (state == k_ESteamNetworkingConnectionState_ClosedByPeer ||
-        state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
-        DT_INFO("net: connection %u ('%s') ended: %d %s", c.h, c.name.c_str(), info.m_eEndReason, info.m_szEndDebug);
+    if (state == k_ESteamNetworkingConnectionState_Connected && previousState != state)
+        DT_INFO("net: player %llu connected (transport connection %u)", c.gameId, c.h);
+    if (!c.endLogged && (state == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+        state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally ||
+        state == k_ESteamNetworkingConnectionState_None)) {
+        c.endLogged = true;
+        DT_INFO("net: player %llu disconnected (connection %u, reason %d): %s", c.gameId,
+                c.h, info.m_eEndReason, info.m_szEndDebug);
+    }
 
     RewriteIdentity(info.m_identityRemote, c.gameId);
     if (state == k_ESteamNetworkingConnectionState_None) {
@@ -257,12 +284,173 @@ void OnStatus(SteamNetConnectionStatusChangedCallback_t* cb) {
     if (g_gameCallback) g_gameCallback(cb);
 }
 
+void NativePump() {
+    if (!g_nativePipe) return;
+    g_nativeFrame(g_nativePipe);
+    CallbackMsg_t c{};
+    while (g_nativeNext(g_nativePipe, &c)) {
+        if (c.m_iCallback == SteamNetConnectionStatusChangedCallback_t::k_iCallback && c.m_pubParam &&
+            c.m_cubParam >= int(sizeof(SteamNetConnectionStatusChangedCallback_t))) {
+            SteamNetConnectionStatusChangedCallback_t event{};
+            std::memcpy(&event, c.m_pubParam, sizeof event);
+            g_nativeFree(g_nativePipe);
+            OnStatus(&event);
+            continue;
+        }
+        if (c.m_iCallback == 102 || c.m_iCallback == 103) {
+            int result = 0;
+            if (c.m_pubParam && c.m_cubParam >= 4) std::memcpy(&result, c.m_pubParam, 4);
+            DT_WARN("native steam: backend callback %d result %d", c.m_iCallback, result);
+        }
+        g_nativeFree(g_nativePipe);
+    }
+}
+
+bool NativeInit(std::string* error) {
+    const auto& cfg = srv::Cfg();
+    const auto tokenPath = srv::ResolvePath("steam-native/gslt.txt");
+    const auto envLength = GetEnvironmentVariableA("STEAM_GSLT", nullptr, 0);
+    const bool envToken = envLength > 1;
+    const auto attrs = GetFileAttributesA(tokenPath.c_str());
+    const auto attrError = GetLastError();
+    const bool fileToken = attrs != INVALID_FILE_ATTRIBUTES;
+    const bool tokenLogin = envToken || fileToken;
+    if (!envToken && ((!fileToken && attrError != ERROR_FILE_NOT_FOUND) ||
+        (fileToken && (attrs & FILE_ATTRIBUTE_DIRECTORY)))) {
+        *error = "cannot access steam-native/gslt.txt";
+        return false;
+    }
+    const auto path = srv::ResolvePath("steam-native/steam_api64_native.dll");
+    // The Valve runtime can load steamclient64.dll dynamically, not just as an import.
+    if (!SetDllDirectoryA(srv::ResolvePath("steam-native").c_str())) {
+        *error = "cannot set native Steam runtime directory";
+        return false;
+    }
+    g.mod = LoadLibraryExA(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!g.mod) { *error = "native Steam API load failed: " + path + " (" + std::to_string(GetLastError()) + ")"; return false; }
+    int (*init)(uint32, uint16, uint16, int, const char*, const char*, char*) = nullptr;
+    void (*manual)() = nullptr;
+    HSteamPipe (*pipe)() = nullptr;
+    void* (*serverAccessor)() = nullptr;
+    void* (*socketsAccessor)() = nullptr;
+    void* (*utilsAccessor)() = nullptr;
+    void (*product)(void*, const char*) = nullptr, (*description)(void*, const char*) = nullptr, (*moddir)(void*, const char*) = nullptr;
+    void (*dedicated)(void*, bool) = nullptr, (*advertise)(void*, bool) = nullptr;
+    void (*logon)(void*) = nullptr;
+    void (*logonToken)(void*, const char*) = nullptr;
+    bool (*online)(void*) = nullptr;
+    uint64 (*identity)() = nullptr;
+    int (*auth)(void*) = nullptr;
+    int (*authStatus)(void*, void*) = nullptr;
+    std::string missing;
+    Bind(init, "SteamInternal_GameServer_Init_V2", &missing);
+    Bind(g_nativeShutdown, "SteamGameServer_Shutdown", &missing);
+    Bind(manual, "SteamAPI_ManualDispatch_Init", &missing);
+    Bind(pipe, "SteamGameServer_GetHSteamPipe", &missing);
+    Bind(g_nativeFrame, "SteamAPI_ManualDispatch_RunFrame", &missing);
+    Bind(g_nativeNext, "SteamAPI_ManualDispatch_GetNextCallback", &missing);
+    Bind(g_nativeFree, "SteamAPI_ManualDispatch_FreeLastCallback", &missing);
+    Bind(serverAccessor, "SteamAPI_SteamGameServer_v015", &missing);
+    Bind(socketsAccessor, "SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012", &missing);
+    Bind(utilsAccessor, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004", &missing);
+    Bind(product, "SteamAPI_ISteamGameServer_SetProduct", &missing);
+    Bind(description, "SteamAPI_ISteamGameServer_SetGameDescription", &missing);
+    Bind(moddir, "SteamAPI_ISteamGameServer_SetModDir", &missing);
+    Bind(dedicated, "SteamAPI_ISteamGameServer_SetDedicatedServer", &missing);
+    Bind(advertise, "SteamAPI_ISteamGameServer_SetAdvertiseServerActive", &missing);
+    Bind(logon, "SteamAPI_ISteamGameServer_LogOnAnonymous", &missing);
+    if (tokenLogin) Bind(logonToken, "SteamAPI_ISteamGameServer_LogOn", &missing);
+    Bind(online, "SteamAPI_ISteamGameServer_BLoggedOn", &missing);
+    Bind(identity, "SteamGameServer_GetSteamID", &missing);
+    Bind(auth, "SteamAPI_ISteamNetworkingSockets_InitAuthentication", &missing);
+    Bind(authStatus, "SteamAPI_ISteamNetworkingSockets_GetAuthenticationStatus", &missing);
+    Bind(g.CreateListenSocketP2P, "SteamAPI_ISteamNetworkingSockets_CreateListenSocketP2P", &missing);
+    Bind(g.ConnectP2P, "SteamAPI_ISteamNetworkingSockets_ConnectP2P", &missing);
+    Bind(g.AcceptConnection, "SteamAPI_ISteamNetworkingSockets_AcceptConnection", &missing);
+    Bind(g.CloseConnection, "SteamAPI_ISteamNetworkingSockets_CloseConnection", &missing);
+    Bind(g.CloseListenSocket, "SteamAPI_ISteamNetworkingSockets_CloseListenSocket", &missing);
+    Bind(g.SendMessages, "SteamAPI_ISteamNetworkingSockets_SendMessages", &missing);
+    Bind(g.SendMessageToConnection, "SteamAPI_ISteamNetworkingSockets_SendMessageToConnection", &missing);
+    Bind(g.ReceiveMessagesOnConnection, "SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnConnection", &missing);
+    Bind(g.GetConnectionInfo, "SteamAPI_ISteamNetworkingSockets_GetConnectionInfo", &missing);
+    Bind(g.GetConnectionRealTimeStatus, "SteamAPI_ISteamNetworkingSockets_GetConnectionRealTimeStatus", &missing);
+    Bind(g.GetDetailedConnectionStatus, "SteamAPI_ISteamNetworkingSockets_GetDetailedConnectionStatus", &missing);
+    Bind(g.ConfigureConnectionLanes, "SteamAPI_ISteamNetworkingSockets_ConfigureConnectionLanes", &missing);
+    Bind(g.AllocateMessage, "SteamAPI_ISteamNetworkingUtils_AllocateMessage", &missing);
+    Bind(g.SetGlobalConfigValueInt32, "SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", &missing);
+    Bind(g.InitRelayNetworkAccess, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess", &missing);
+    if (!missing.empty()) { *error = "native Steam API lacks: " + missing; return false; }
+    const auto app = std::to_string(cfg.appId);
+    SetEnvironmentVariableA("SteamAppId", app.c_str());
+    SetEnvironmentVariableA("SteamGameId", app.c_str());
+    char err[1024]{};
+    const char versions[] = "SteamGameServer015\0SteamNetworkingSockets012\0SteamNetworkingUtils004\0\0";
+    int result = init(0, 0, 0, 2, "0.5.0", versions, err);
+    if (result != 0) { *error = "native Steam init " + std::to_string(result) + ": " + err; return false; }
+    auto fail = [&](const char* detail) { *error = detail; g_nativeShutdown(); g_nativePipe = 0; g_nativeId = 0; return false; };
+    auto* server = serverAccessor();
+    g.sockets = socketsAccessor();
+    g.utils = utilsAccessor();
+    if (!server || !g.sockets || !g.utils) return fail("native Steam interface unavailable");
+    manual();
+    g_nativePipe = pipe();
+    if (!g_nativePipe) return fail("native Steam game server pipe unavailable");
+    product(server, app.c_str()); description(server, "Dirt Town"); moddir(server, "dirttown");
+    dedicated(server, true); advertise(server, false);
+    if (tokenLogin) {
+        // Read only at login time; do not put credentials in the config, command line or logs.
+        char buffer[1025]{};
+        size_t count = 0;
+        bool readOk = false;
+        if (envToken) {
+            count = GetEnvironmentVariableA("STEAM_GSLT", buffer, sizeof(buffer));
+            readOk = count > 0 && count < sizeof(buffer);
+            SetEnvironmentVariableA("STEAM_GSLT", nullptr);
+        } else {
+            std::ifstream file(tokenPath, std::ios::binary);
+            if (!file) return fail("cannot read steam-native/gslt.txt");
+            file.read(buffer, sizeof(buffer) - 1);
+            count = static_cast<size_t>(file.gcount());
+            readOk = !file.bad() && count < sizeof(buffer) - 1;
+        }
+        auto token = readOk ? dt::ParseGameServerToken(std::string_view(buffer, count)) : std::nullopt;
+        if (!token) {
+            SecureZeroMemory(buffer, sizeof(buffer));
+            return fail("invalid STEAM_GSLT or steam-native/gslt.txt: expected one token");
+        }
+        buffer[(token->data() - buffer) + token->size()] = '\0';
+        logonToken(server, token->data());
+        SecureZeroMemory(buffer, sizeof(buffer));
+        DT_INFO("native steam: persistent game server login requested (GSLT)");
+    } else {
+        logon(server);
+        DT_INFO("native steam: anonymous login requested");
+    }
+    auto start = GetTickCount64();
+    while (!online(server) && GetTickCount64() - start < 90000) { NativePump(); Sleep(100); }
+    if (!online(server)) return fail(tokenLogin ? "native Steam GSLT login timed out; check the token and AppID" : "native Steam anonymous login timed out");
+    uint64 id = identity();
+    if (!dt::ValidGameServerIdentity(id, tokenLogin)) return fail("native Steam returned an unexpected game-server account type");
+    start = GetTickCount64();
+    int state = auth(g.sockets);
+    while (state != 100 && GetTickCount64() - start < 90000) { NativePump(); Sleep(250); state = authStatus(g.sockets, nullptr); }
+    if (state != 100) return fail("native Steam networking authentication timed out");
+    g.InitRelayNetworkAccess(g.utils);
+    g_nativeId = id;
+    g_motd = cfg.motd;
+    g_ok = true;
+    DT_INFO("native steam: authenticated %s ID %llu; vanilla clients join by ID (not a lobby)", tokenLogin ? "persistent" : "anonymous", id);
+    return true;
+}
+
 }  // namespace
 
 namespace dt::srv {
 
 bool NetInit(std::string* error) {
-    const auto& cfg = dt::srv::Cfg();
+    g_native = NativeSteamRequested();
+    if (g_native) return NativeInit(error);
+    const auto& cfg = Cfg();
     std::string path = ResolvePath(cfg.gnsDll);
     // Let GNS find its own dependencies (protobuf, crypto) next to it.
     g.mod = LoadLibraryExA(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -349,11 +537,18 @@ void NetShutdown() {
     for (auto& [h, c] : g_conns)
         if (!c.fake && !c.closedByUs) g.CloseConnection(g.sockets, h, k_ESteamNetConnectionEnd_App_Min, "server stopped", true);
     g_conns.clear();
-    g.Kill();
+    if (g_native) {
+        if (g_listen) g.CloseListenSocket(g.sockets, g_listen);
+        g_nativeShutdown();
+        g_nativePipe = 0;
+        g_nativeId = 0;
+    } else g.Kill();
+    g_listen = 0;
     g_ok = false;
 }
 
 bool NetAvailable() { return g_ok; }
+std::uint64_t NativeSteamId() { return g_nativeId.load(); }
 bool NetIsHosting() { return g_listen != 0; }
 
 std::vector<PlayerRow> NetPlayers() {
@@ -457,15 +652,18 @@ FakeInterface g_socketsIf{"ISteamNetworkingSockets"}, g_utilsIf{"ISteamNetworkin
 std::vector<SteamNetworkingConfigValue_t> WithServerOptions(int n, const SteamNetworkingConfigValue_t* opts) {
     std::vector<SteamNetworkingConfigValue_t> out;
     for (int i = 0; i < n; ++i) {
+        if (g_native && opts[i].m_eValue == k_ESteamNetworkingConfig_IP_AllowWithoutAuth) continue;
         if (opts[i].m_eValue == k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged) {
             g_gameCallback = reinterpret_cast<FnSteamNetConnectionStatusChanged>(opts[i].m_val.m_ptr);
             continue;
         }
         out.push_back(opts[i]);
     }
-    SteamNetworkingConfigValue_t v{};
-    v.SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
-    out.push_back(v);
+    if (!g_native) {
+        SteamNetworkingConfigValue_t v{};
+        v.SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
+        out.push_back(v);
+    }
     return out;
 }
 }  // namespace
@@ -484,19 +682,31 @@ DT_EXPORT HSteamListenSocket SteamAPI_ISteamNetworkingSockets_CreateListenSocket
     addr.SetIPv4(bind ? bind->ip : 0, std::uint16_t(cfg.gamePort));
     if (!bind || bind->ip == 0) std::memset(addr.m_ipv6, 0, sizeof addr.m_ipv6);  // all interfaces
     auto options = WithServerOptions(nOptions, opts);
-    HSteamListenSocket s = g.CreateListenSocketIP(g.sockets, &addr, int(options.size()), options.data());
+    HSteamListenSocket s = g_native ? g.CreateListenSocketP2P(g.sockets, vport, int(options.size()), options.data())
+                                     : g.CreateListenSocketIP(g.sockets, &addr, int(options.size()), options.data());
     if (!s) {
         DT_ERROR("net: cannot listen on UDP %s:%d", cfg.bindIp.c_str(), cfg.gamePort);
         return k_HSteamListenSocket_Invalid;
     }
     g_listen = s;
-    DT_INFO("net: hosting. The game's P2P listen (virtual port %d) is UDP %s:%d. Players join with +connect %llu",
+    if (g_native) DT_INFO("native steam: P2P hosting, virtual port %d, join ID %llu", vport, srv::ServerSteamId());
+    else DT_INFO("net: hosting. The game's P2P listen (virtual port %d) is UDP %s:%d. Players join with +connect %llu",
             vport, cfg.bindIp.c_str(), cfg.gamePort, srv::ServerSteamId());
     return s;
 }
 
 DT_EXPORT HSteamNetConnection SteamAPI_ISteamNetworkingSockets_ConnectP2P(void*, const SteamNetworkingIdentity* who,
-                                                                        int vport, int, const SteamNetworkingConfigValue_t*) {
+                                                                        int vport, int n, const SteamNetworkingConfigValue_t* opts) {
+    if (g_native && g_ok) {
+        auto options = WithServerOptions(n, opts);
+        auto h = g.ConnectP2P(g.sockets, who, vport, int(options.size()), options.data());
+        if (h) {
+            std::lock_guard lk(g_mu);
+            Conn c; c.h = h; c.gameId = who ? who->GetSteamID64() : 0; c.since = Now(); c.gameKnows = true;
+            g_conns.emplace(h, c);
+        }
+        return h;
+    }
     // RE ledger Q2: whether the host ever dials a joiner is not settled. A server cannot reach a
     // player that is not listening, so fail the attempt the way an unreachable peer would.
     std::lock_guard lk(g_mu);
@@ -527,6 +737,8 @@ DT_EXPORT bool SteamAPI_ISteamNetworkingSockets_CloseConnection(void*, HSteamNet
     std::lock_guard lk(g_mu);
     auto it = g_conns.find(h);
     bool ours = it != g_conns.end() && (it->second.fake || it->second.closedByUs);
+    if (it != g_conns.end() && !ours && !it->second.endLogged)
+        DT_INFO("net: player %llu connection %u closed by game (reason %d)", it->second.gameId, h, reason);
     if (it != g_conns.end()) g_conns.erase(it);
     if (ours) return true;
     if (!g_ok) return false;
@@ -609,7 +821,7 @@ DT_EXPORT EResult SteamAPI_ISteamNetworkingSockets_ConfigureConnectionLanes(void
 }
 
 DT_EXPORT void SteamAPI_ISteamNetworkingSockets_RunCallbacks(void*) {
-    if (g_ok) g.RunCallbacks(g.sockets);
+    if (g_ok) { if (g_native) NativePump(); else g.RunCallbacks(g.sockets); }
     std::deque<SteamNetConnectionStatusChangedCallback_t> pending;
     {
         std::lock_guard lk(g_mu);
@@ -639,15 +851,15 @@ DT_EXPORT SteamNetworkingMessage_t* SteamAPI_ISteamNetworkingUtils_AllocateMessa
     return m;
 }
 
-DT_EXPORT void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) {}
+DT_EXPORT void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) { if (g_native && g_ok) g.InitRelayNetworkAccess(g.utils); }
 
 DT_EXPORT bool SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32(void*, int key, int32 value) {
     if (key == k_ESteamNetworkingConfig_IP_AllowWithoutAuth) return true;  // the server needs 2
     const auto& cfg = dt::srv::Cfg();
-    if (key == k_ESteamNetworkingConfig_SendBufferSize && cfg.sendBufferSize > 0) return true;
-    if (key == k_ESteamNetworkingConfig_SendRateMin && cfg.sendRateMin > 0) return true;
-    if (key == k_ESteamNetworkingConfig_SendRateMax && cfg.sendRateMax > 0) return true;
-    if (key == k_ESteamNetworkingConfig_NagleTime && cfg.nagleTimeUs >= 0) return true;
+    if (!g_native && key == k_ESteamNetworkingConfig_SendBufferSize && cfg.sendBufferSize > 0) return true;
+    if (!g_native && key == k_ESteamNetworkingConfig_SendRateMin && cfg.sendRateMin > 0) return true;
+    if (!g_native && key == k_ESteamNetworkingConfig_SendRateMax && cfg.sendRateMax > 0) return true;
+    if (!g_native && key == k_ESteamNetworkingConfig_NagleTime && cfg.nagleTimeUs >= 0) return true;
     if (g_ok && !g.SetGlobalConfigValueInt32(g.utils, key, value))
         DT_INFO("gns: global config %d = %d is Steam-only, ignored", key, value);
     return true;

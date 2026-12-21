@@ -99,14 +99,17 @@ void EnsureInit() {
             g_initDone = true;
             return;
         }
-        DT_INFO("server '%s' at %s, server id %llu (players join with +connect %llu)", c.name.c_str(),
-                dt::FormatEndpoint(c.publicEndpoint).c_str(), srv::ServerSteamId(), srv::ServerSteamId());
         DT_INFO("app %u, build id %d, beta '%s'", c.appId, c.buildId, c.betaName.c_str());
         srv::BansLoad();
         srv::WhitelistLoad();
         srv::PatchesApply();
         std::string netErr;
-        if (!srv::NetInit(&netErr)) DT_ERROR("networking unavailable: %s", netErr.c_str());
+        if (!srv::NetInit(&netErr)) {
+            DT_ERROR("networking unavailable: %s", netErr.c_str());
+            if (srv::NativeSteamRequested()) { g_initDone = true; return; }
+        }
+        DT_INFO("server '%s' at %s, server id %llu (players join with +connect %llu)", c.name.c_str(),
+                dt::FormatEndpoint(c.publicEndpoint).c_str(), srv::ServerSteamId(), srv::ServerSteamId());
         srv::QueryStart();
         srv::ConsoleStart();
         g_initOk = true;
