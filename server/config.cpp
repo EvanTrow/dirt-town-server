@@ -77,6 +77,7 @@ bool LoadConfig(std::string* error) {
     c.whitelistFile = s.GetString("whitelist_file", c.whitelistFile);
     c.logFile = s.GetString("log_file", c.logFile);
     c.logMaxMb = int(s.GetInt("log_max_mb", c.logMaxMb));
+    c.logStdout = s.GetBool("log_stdout", c.logStdout);
     c.gnsDll = s.GetString("gns_dll", c.gnsDll);
     c.stdinConsole = s.GetBool("stdin_console", c.stdinConsole);
     c.dataDir = s.GetString("data_dir", c.dataDir);
