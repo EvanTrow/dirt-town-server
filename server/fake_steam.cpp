@@ -91,7 +91,7 @@ void EnsureInit() {
         std::string err;
         bool cfgOk = srv::LoadConfig(&err);
         auto& c = srv::Cfg();
-        dt::log::Open(srv::ResolvePath(c.logFile), std::size_t(c.logMaxMb) * 1024 * 1024, true);
+        dt::log::Open(srv::ResolvePath(c.logFile), std::size_t(c.logMaxMb) * 1024 * 1024, c.logStdout);
         DT_INFO("dtserver %s starting in %s", srv::kShimVersion, c.baseDir.c_str());
         if (!cfgOk) {
             DT_ERROR("config: %s", err.c_str());
