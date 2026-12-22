@@ -110,7 +110,7 @@ std::string Execute(const std::string& line) {
     const std::string& c = w[0];
     std::ostringstream o;
     if (c == "help") {
-        o << "status | players | kick <player> [reason] | ban <player|steamid|ip|cidr> [reason] | banip <player|ip|cidr> [reason] | unban <steamid|ip|cidr>\n"
+        o << "status | invite | players | kick <player> [reason] | ban <player|steamid|ip|cidr> [reason] | banip <player|ip|cidr> [reason] | unban <steamid|ip|cidr>\n"
              "bans | whitelist [on|off|list|reload|add|remove] | say <text> | motd [text] | cap [n] | hide [on|off]\n"
              "patches | map [on|off|now|probe] | json | save | stop [seconds] [reason]\n"
              "<player> is the index from 'players', a connection handle or a SteamID";
@@ -118,6 +118,12 @@ std::string Execute(const std::string& line) {
         const auto& cfg = Cfg();
         o << Fmt("name      %s\n", cfg.name.c_str());
         o << Fmt("join      +connect %llu   (%s)\n", ServerSteamId(), FormatEndpoint(cfg.publicEndpoint).c_str());
+        if (NativeSteamRequested()) {
+            const auto id = NativeSteamId();
+            o << Fmt("steam     %s\n", !id ? "offline" : ((id >> 52) & 15) == 3 ? "persistent (GSLT)" : "anonymous");
+        }
+        if (CurrentFps() > 0) o << Fmt("fps       %d (active %d, idle %d)\n", CurrentFps(), cfg.maxFps, cfg.idleFps);
+        else o << "fps       unverified\n";
         o << Fmt("hosting   %s\n", NetIsHosting() ? "yes" : (NetAvailable() ? "no (the game has not opened a session)" : "no (GNS not loaded)"));
         o << Fmt("players   %d connected, cap %d including the server's own seat\n", NetPlayerCount(), CurrentCap());
         o << Fmt("site      %s\n", QuerySite().c_str());
@@ -232,6 +238,10 @@ std::string Execute(const std::string& line) {
         std::string detail;
         bool ok = PatchSetHide(on, &detail);
         return (ok ? "" : "hide unchanged: ") + detail;
+    } else if (c == "invite") {
+        if (!NetIsHosting() || !ServerSteamId()) return "Server is not hosting yet.";
+        o << Fmt("Share via Steam chat: %s\nJoin ID: %llu\n", Cfg().name.c_str(), ServerSteamId());
+        o << (NativeSteamRequested() ? "Enter the ID in Dirt Town's Join field (no client DLL); not a Steam lobby invitation." : "This compatibility server requires the matching client mod.");
     } else if (c == "json") {
         // One reply for the web manager: status, players and patches.
         const auto& cfg = Cfg();

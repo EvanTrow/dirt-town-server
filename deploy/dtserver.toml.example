@@ -31,6 +31,7 @@ stdin_console = true
 data_dir = "serverdata"
 
 [steam]
+# Optional native Steam mode: see docs/native-steam.md. Disabled unless steam-native/enable exists.
 app_id = 5275590
 # Must match the players' game build, or they are refused. 0 = read it from the Steam app
 # manifest beside the install, if there is one. Set it on a copied install (Linux).

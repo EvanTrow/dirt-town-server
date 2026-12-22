@@ -9,6 +9,7 @@
 #include "../common/aob.h"
 #include "../common/sidechannel.h"
 #include "../common/steamid_codec.h"
+#include "../common/steam_login.h"
 #include "../common/toml_lite.h"
 #include "../common/version.h"
 
@@ -190,6 +191,17 @@ void TestIpv4Cidr() {
 }
 
 int main(int argc, char** argv) {
+    CHECK(dt::ParseGameServerToken("  TEST_TOKEN\r\n") == "TEST_TOKEN");
+    CHECK(!dt::ParseGameServerToken(""));
+    CHECK(!dt::ParseGameServerToken("  \r\n"));
+    CHECK(!dt::ParseGameServerToken("token\nother"));
+    CHECK(!dt::ParseGameServerToken(std::string(257, 'A')));
+    CHECK(!dt::ParseGameServerToken(std::string_view("a\0b", 3)));
+    CHECK(dt::ValidGameServerIdentity((3ull << 52) | 1, true));
+    CHECK(dt::ValidGameServerIdentity((4ull << 52) | 1, false));
+    CHECK(!dt::ValidGameServerIdentity((4ull << 52) | 1, true));
+    CHECK(!dt::ValidGameServerIdentity((3ull << 52) | 1, false));
+    CHECK(!dt::ValidGameServerIdentity(0, true));
     TestServerList();
     TestCodec();
     TestIpv4Cidr();

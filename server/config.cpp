@@ -80,6 +80,10 @@ bool LoadConfig(std::string* error) {
     c.gnsDll = s.GetString("gns_dll", c.gnsDll);
     c.stdinConsole = s.GetBool("stdin_console", c.stdinConsole);
     c.dataDir = s.GetString("data_dir", c.dataDir);
+    // Keep an experimental native run away from the working direct-IP game's saves.
+    const auto marker = GetFileAttributesA(ResolvePath("steam-native/enable").c_str());
+    c.nativeSteam = marker != INVALID_FILE_ATTRIBUTES && !(marker & FILE_ATTRIBUTE_DIRECTORY);
+    if (c.nativeSteam) c.dataDir = "serverdata-native";
 
     const auto& st = doc->Get("steam");
     c.appId = std::uint32_t(st.GetInt("app_id", c.appId));
@@ -144,6 +148,7 @@ bool LoadConfig(std::string* error) {
     return true;
 }
 
-std::uint64_t ServerSteamId() { return EncodeId(IdKind::Server, Cfg().publicEndpoint); }
+bool NativeSteamRequested() { return Cfg().nativeSteam; }
+std::uint64_t ServerSteamId() { return NativeSteamRequested() ? NativeSteamId() : EncodeId(IdKind::Server, Cfg().publicEndpoint); }
 
 }  // namespace dt::srv
