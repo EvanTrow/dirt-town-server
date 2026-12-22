@@ -78,6 +78,9 @@ double NowS() {
 }
 
 void RequestStop(int seconds, const std::string& reason) {
+    // A console timeout can leave the original stop queued. Retries must not
+    // postpone a shutdown that has already started.
+    if (StopPending()) return;
     g_stopReason = reason;
     g_stopAt = NowS() + seconds;
     g_lastAnnounce = -1;
