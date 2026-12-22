@@ -572,16 +572,12 @@ function boxGeometry(size, colour) {
 
 function actor(key, model, fallbackSize, labelText, labelClass) {
   let a = actors.get(key);
-  if (a) return a;
+  if (a && a.model === model) return a;
+  if (a) removeActor(key, a);
   const obj = new THREE.Group();
   const placeholder = new THREE.Mesh(boxGeometry(fallbackSize, [0.85, 0.6, 0.15]), flat);
   placeholder.position.y = fallbackSize[1] / 2;
   obj.add(placeholder);
-  modelGeometry(model).then((geo) => {
-    if (!geo) return;
-    obj.remove(placeholder);
-    obj.add(new THREE.Mesh(geo, flat));
-  });
   let label = null;
   if (labelText) {
     const el = document.createElement("div");
@@ -592,9 +588,29 @@ function actor(key, model, fallbackSize, labelText, labelClass) {
     obj.add(label);
   }
   actorGroup.add(obj);
-  a = { obj, label, target: null, seen: 0 };
+  a = { obj, label, placeholder, model, target: null, seen: 0 };
   actors.set(key, a);
+  modelGeometry(model).then((geo) => {
+    if (!geo || actors.get(key) !== a) return;
+    obj.remove(placeholder);
+    placeholder.geometry.dispose();
+    a.placeholder = null;
+    obj.add(new THREE.Mesh(geo, flat));
+  });
   return a;
+}
+
+// Removing a Group does not dispatch the CSS2DObject's removed event on its
+// children. Explicitly unlink DOM labels before removing the actor.
+function removeActor(key, a) {
+  for (const label of [a.label, a.driver]) {
+    if (!label) continue;
+    label.element.remove();
+    label.removeFromParent();
+  }
+  if (a.placeholder) a.placeholder.geometry.dispose();
+  actorGroup.remove(a.obj);
+  actors.delete(key);
 }
 
 function setTarget(a, p, q) {
@@ -662,13 +678,13 @@ function applySnapshot(s) {
     a.name = p.name || `Player ${p.slot}`; a.machine = false;
   }
   for (const [key, a] of actors) {
-    if (!seen.has(key)) { actorGroup.remove(a.obj); actors.delete(key); }
+    if (!seen.has(key)) removeActor(key, a);
   }
   renderList(s);
 }
 
 function setDriverLabel(a, name) {
-  if (!name) { if (a.driver) { a.obj.remove(a.driver); a.driver = null; } return; }
+  if (!name) { if (a.driver) { a.driver.element.remove(); a.obj.remove(a.driver); a.driver = null; } return; }
   if (!a.driver) {
     const el = document.createElement("div");
     el.className = "label player";
