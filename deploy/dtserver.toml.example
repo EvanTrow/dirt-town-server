@@ -25,6 +25,7 @@ whitelist = false
 whitelist_file = "whitelist.txt"
 log_file = "dtserver.log"
 log_max_mb = 20
+log_stdout = true       # false when a supervisor already forwards the log file
 gns_dll = "GameNetworkingSockets.dll"
 stdin_console = true
 # The game's saves, settings and logs go here instead of %APPDATA%\Dirt Town. Empty = %APPDATA%.
